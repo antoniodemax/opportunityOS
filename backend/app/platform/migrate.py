@@ -8,6 +8,9 @@ the current revision is read from ``alembic_version`` by the runtime role (``app
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,3 +62,39 @@ def database_ready(engine: Engine | None) -> bool:
         log_event(logger, logging.WARNING, "readyz.migrations_not_at_head")
         return False
     return True
+
+
+# /readyz is public (EP-OPS-02): cache the result so a flood of probes costs at most one
+# database round trip per window (RG1 review L4). The edge should still restrict /readyz
+# (IMPLEMENTATION_PLAN P1-T29).
+READINESS_TTL_S = 1.5
+
+
+class ReadinessProbe:
+    """``database_ready`` with a short result cache (both ok and not_ready are cached)."""
+
+    def __init__(
+        self,
+        engine: Engine | None,
+        *,
+        ttl_s: float = READINESS_TTL_S,
+        check: Callable[[Engine | None], bool] = database_ready,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if not 0 < ttl_s <= 2.0:
+            raise ValueError("readiness ttl must be in (0, 2] seconds")
+        self._engine = engine
+        self._ttl = ttl_s
+        self._check = check
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._expires = float("-inf")
+        self._value = False
+
+    def ready(self) -> bool:
+        with self._lock:
+            now = self._clock()
+            if now >= self._expires:
+                self._value = self._check(self._engine)
+                self._expires = now + self._ttl
+            return self._value

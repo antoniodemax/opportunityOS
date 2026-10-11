@@ -15,10 +15,10 @@ uv run pytest -q --cov=app --cov-fail-under=80   # DB tests show "BLOCKED" skips
 ## Run locally
 
 ```bash
-cp ../.env.example ../.env      # sets APP_ENV=development; no real secrets needed locally
-uv run --env-file ../.env uvicorn app.main:create_app --factory --port 8000
-# or, without a .env file:
+# Do NOT use `--env-file ../.env` for the api: that file also holds POSTGRES_PASSWORD and
+# APP_MIGRATOR_DB_PASSWORD (for Compose), which Settings refuses in every environment (P1-T03).
 APP_ENV=development uv run uvicorn app.main:create_app --factory --port 8000
+# with a database: add DATABASE_URL=postgresql+psycopg://app_api:localdev@127.0.0.1:55432/opportunity
 curl -fsS localhost:8000/healthz
 curl -fsS localhost:8000/api/v1/meta/features
 ```

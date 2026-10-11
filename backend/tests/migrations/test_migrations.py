@@ -16,7 +16,7 @@ from app.platform.db import NAMING_CONVENTION, Base
 from app.platform.migrate import BACKEND_DIR, alembic_config, expected_heads
 from sqlalchemy import Connection
 
-from tests.conftest import DbCluster, alembic_cfg
+from tests.conftest import REPO_ROOT, DbCluster, alembic_cfg
 from tests.migrations.conftest import connect
 from tests.migrations.schema_assertions import catalog_snapshot
 
@@ -161,12 +161,60 @@ def run_previous_release_upgrade(
         smoke(conn)
 
 
+def release_tags() -> list[str]:
+    """``v*`` git tags of this checkout (CI fetches tags with fetch-depth: 0)."""
+    result = subprocess.run(
+        ["git", "tag", "--list", "v*"],  # noqa: S607 - git from PATH, fixed argv
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    return [line for line in result.stdout.split() if line] if result.returncode == 0 else []
+
+
+def previous_release_gate(tags: list[str], revision: str | None, require: bool) -> str:
+    """'run', 'not_run' (documented skip) or 'fail' (a release exists but no fixture, CI)."""
+    if revision is not None:
+        return "run"
+    if tags and require:
+        return "fail"
+    return "not_run"
+
+
+@pytest.mark.parametrize(
+    ("tags", "revision", "require", "expected"),
+    [
+        ([], None, False, "not_run"),
+        ([], None, True, "not_run"),
+        (["v0.1.0"], None, False, "not_run"),
+        (["v0.1.0"], None, True, "fail"),
+        (["v0.1.0"], "0001_baseline", True, "run"),
+    ],
+)
+def test_previous_release_gate(
+    tags: list[str], revision: str | None, require: bool, expected: str
+) -> None:
+    assert previous_release_gate(tags, revision, require) == expected
+
+
 def test_previous_release_upgrade(db_cluster: DbCluster, scratch_db: str) -> None:
-    if PREVIOUS_RELEASE_REVISION is None:
+    tags = release_tags()
+    gate = previous_release_gate(
+        tags, PREVIOUS_RELEASE_REVISION, os.environ.get("REQUIRE_DB_TESTS") == "1"
+    )
+    if gate == "fail":
+        pytest.fail(
+            f"release tag(s) {tags} exist but PREVIOUS_RELEASE_REVISION is None: "
+            "set the previous release's revision and seed/smoke callables (TEST_STRATEGY 5 M-prev)"
+        )
+    if gate == "not_run":
         pytest.skip(
-            "NOT RUN: no previous release exists (only 0001_baseline; no release tag). "
+            "NOT RUN: no previous release exists (only 0001_baseline; no v* tag). "
             "Set PREVIOUS_RELEASE_REVISION with seed/smoke callables when one does."
         )
+    assert PREVIOUS_RELEASE_REVISION is not None  # pragma: no cover - first release
     run_previous_release_upgrade(  # pragma: no cover - activates with the first release
         db_cluster, scratch_db, PREVIOUS_RELEASE_REVISION, lambda _c: None, lambda _c: None
     )

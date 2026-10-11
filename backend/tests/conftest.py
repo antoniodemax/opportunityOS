@@ -26,6 +26,11 @@ SETTING_ENV_NAMES = (
     "MIGRATOR_DATABASE_URL",
     "DATABASE_URL",
     "PGUSER",
+    # Present in ../.env for Compose and the DB harness; refused by Settings in the runtime
+    # environment, so they are removed before every create_app() (RG1 review L3).
+    "APP_MIGRATOR_DB_PASSWORD",
+    "POSTGRES_PASSWORD",
+    "PGSERVICE",
 )
 
 DEPLOYED_ENVS = ("staging", "production")

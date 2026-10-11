@@ -46,7 +46,15 @@ _PLACEHOLDER_WORDS = (
     "test",
 )
 # Credential that must live only in the release/migrate step (SEC-SEC-06).
-MIGRATOR_ENV_VARS = ("MIGRATOR_DATABASE_URL",)
+# Also refused (every environment): the migrator's and the superuser's passwords (Compose
+# `.env` names) and PGSERVICE (a libpq service file can carry another user and password)
+# (RG1 review L3).
+MIGRATOR_ENV_VARS = (
+    "MIGRATOR_DATABASE_URL",
+    "APP_MIGRATOR_DB_PASSWORD",
+    "POSTGRES_PASSWORD",
+    "PGSERVICE",
+)
 # Roles that must never be the runtime DATABASE_URL user, in any environment: the migrator
 # owns every object (DATABASE_SCHEMA 2.1) and postgres is the superuser (P1-T02 review F3).
 PRIVILEGED_DB_ROLES: frozenset[str] = frozenset({"app_migrator", "postgres"})
@@ -107,7 +115,7 @@ def _is_weak_secret(value: str) -> bool:
 
 
 def _migrator_vars_present() -> list[str]:
-    """MIGRATOR_* credentials in the runtime env, matched case-insensitively (SEC-SEC-06)."""
+    """Privileged DB variables in the runtime env, matched case-insensitively (SEC-SEC-06)."""
     present = {key.upper() for key, value in os.environ.items() if value}
     return [name for name in MIGRATOR_ENV_VARS if name in present]
 

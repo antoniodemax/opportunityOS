@@ -17,7 +17,7 @@ from app.platform.db import create_db_engine
 from app.platform.errors import AppError, ErrorDetail, error_response
 from app.platform.logging import configure_logging
 from app.platform.middleware import RequestContextMiddleware
-from app.platform.migrate import database_ready
+from app.platform.migrate import ReadinessProbe
 from app.platform.settings import Settings, load_settings
 
 # Framework/library HTTPExceptions: keep the 4xx status, map it to a stable code.
@@ -113,6 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db_engine = engine
+    readiness = ReadinessProbe(engine)  # result cached for READINESS_TTL_S (1.5 s)
 
     app.add_exception_handler(AppError, _app_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
@@ -127,7 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def readyz() -> JSONResponse:
         # EP-OPS-02: database reachable AND alembic_version equals the shipped head.
         # Body is only ok/not_ready; causes are logged as events, never returned.
-        if database_ready(engine):
+        if readiness.ready():
             return JSONResponse({"status": "ok"})
         return JSONResponse({"status": "not_ready"}, status_code=503)
 

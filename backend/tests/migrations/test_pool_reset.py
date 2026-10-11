@@ -13,10 +13,13 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
-from app.platform.db import create_db_engine, session_factory, transaction
-from sqlalchemy import Engine, create_engine, text
+from app.platform.db import EarlyCommitError, create_db_engine, session_factory, transaction
+from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import sessionmaker
 
 from tests.conftest import DbCluster
+from tests.migrations.conftest import connect
 
 
 class LeftMidTransaction(Exception):
@@ -84,6 +87,118 @@ def test_negative_control_without_reset_values_survive(
     assert user_id not in (None, "")
 
 
+# --- Session state beyond GUCs (RG1 review M1): RESET ALL alone leaves these behind ------------
+
+
+@pytest.fixture
+def probe_sequence(db_cluster: DbCluster, migrated_db: str) -> str:
+    with connect(db_cluster, "app_migrator", migrated_db) as conn, conn.begin():
+        conn.exec_driver_sql("CREATE SEQUENCE public.reset_probe_seq")
+        conn.exec_driver_sql(
+            "GRANT USAGE ON SEQUENCE public.reset_probe_seq TO app_api, app_worker"
+        )
+        conn.exec_driver_sql("CREATE TABLE public.reset_probe_rows (v text)")
+        conn.exec_driver_sql("INSERT INTO public.reset_probe_rows VALUES ('row-read-under-user-a')")
+        conn.exec_driver_sql("GRANT SELECT ON public.reset_probe_rows TO app_api, app_worker")
+    return "public.reset_probe_seq"
+
+
+def _poison_session_state(engine: Engine, sequence: str) -> int:
+    with engine.connect() as conn:
+        pid = int(conn.exec_driver_sql("SELECT pg_backend_pid()").scalar_one())
+        conn.exec_driver_sql("SELECT pg_advisory_lock(424242)")
+        conn.exec_driver_sql("LISTEN reset_probe_channel")
+        conn.exec_driver_sql(
+            "DECLARE held CURSOR WITH HOLD FOR SELECT v FROM public.reset_probe_rows"
+        )
+        conn.exec_driver_sql("PREPARE probe_stmt AS SELECT 1")
+        conn.execute(text("SELECT nextval(CAST(:s AS regclass))"), {"s": sequence})
+        conn.commit()
+    return pid
+
+
+def _observe_session_state(engine: Engine, sequence: str) -> dict[str, object]:
+    with engine.connect() as conn:
+        state: dict[str, object] = {
+            "pid": int(conn.exec_driver_sql("SELECT pg_backend_pid()").scalar_one()),
+            "advisory_locks": conn.exec_driver_sql(
+                "SELECT count(*) FROM pg_locks "
+                "WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+            ).scalar_one(),
+            "listening": list(conn.exec_driver_sql("SELECT pg_listening_channels()").scalars()),
+            "held_cursors": list(
+                conn.exec_driver_sql("SELECT name FROM pg_cursors WHERE is_holdable").scalars()
+            ),
+            "sql_prepared": list(
+                conn.exec_driver_sql(
+                    "SELECT name FROM pg_prepared_statements WHERE from_sql"
+                ).scalars()
+            ),
+        }
+        conn.rollback()
+        try:
+            with conn.begin():
+                state["currval"] = conn.execute(
+                    text("SELECT currval(CAST(:s AS regclass))"), {"s": sequence}
+                ).scalar_one()
+        except DBAPIError as exc:  # 55000: currval not yet defined in this session
+            state["currval"] = getattr(exc.orig, "sqlstate", "error")
+        return state
+
+
+@pytest.mark.sec("SEC-DB-27")
+def test_session_state_does_not_survive_checkin(app_engine: Engine, probe_sequence: str) -> None:
+    pid = _poison_session_state(app_engine, probe_sequence)
+    state = _observe_session_state(app_engine, probe_sequence)
+    assert state == {
+        "pid": pid,  # same server session, reused from the size-1 pool
+        "advisory_locks": 0,
+        "listening": [],
+        "held_cursors": [],
+        "sql_prepared": [],
+        "currval": "55000",
+    }
+
+
+@pytest.mark.sec("SEC-DB-27")
+def test_negative_control_session_state_survives_without_reset(
+    db_cluster: DbCluster, migrated_db: str, role: str, probe_sequence: str
+) -> None:
+    plain = create_engine(db_cluster.url(role, migrated_db), pool_size=1, max_overflow=0)
+    try:
+        pid = _poison_session_state(plain, probe_sequence)
+        state = _observe_session_state(plain, probe_sequence)
+    finally:
+        plain.dispose()
+    assert state == {
+        "pid": pid,
+        "advisory_locks": 1,
+        "listening": ["reset_probe_channel"],
+        "held_cursors": ["held"],
+        "sql_prepared": ["probe_stmt"],
+        "currval": 1,
+    }
+
+
+@pytest.mark.sec("SEC-DB-27")
+def test_psycopg_prepared_statements_still_work_after_reset(app_engine: Engine) -> None:
+    """Regression guard: auto-prepared statements keep working across resets (no 26000).
+
+    DISCARD ALL drops the server-side statements; psycopg 3 clears its cache on the ROLLBACK
+    and DISCARD ALL command statuses (psycopg/_preparing.py), so it re-prepares. A mutation that
+    hid the DISCARD from psycopg still passed here because the preceding ROLLBACK already
+    clears the cache (recorded in PROGRESS T03 evidence).
+    """
+    for _ in range(3):
+        with app_engine.connect() as conn:
+            for _ in range(8):  # beyond psycopg's prepare_threshold (5): auto-prepared
+                assert conn.execute(text("SELECT CAST(:x AS int) + 1"), {"x": 1}).scalar_one() == 2
+            auto_prepared = conn.exec_driver_sql(
+                "SELECT count(*) FROM pg_prepared_statements WHERE NOT from_sql"
+            ).scalar_one()
+            assert auto_prepared >= 1  # the reset really had server-side statements to drop
+
+
 @pytest.mark.sec("SEC-DB-27")
 def test_reset_after_failed_transaction(app_engine: Engine) -> None:
     def leave_mid_transaction() -> int:
@@ -101,34 +216,61 @@ def test_reset_after_failed_transaction(app_engine: Engine) -> None:
     assert on_error == "0"
 
 
+def _context_on(conn: Connection) -> str | None:
+    value = conn.exec_driver_sql("SELECT current_setting('app.user_id', true)").scalar_one()
+    conn.rollback()  # end the read's autobegun transaction; still the same connection
+    return value
+
+
 @pytest.mark.sec("SEC-DB-07")
 def test_transaction_context_is_transaction_local(app_engine: Engine) -> None:
-    factory = session_factory(app_engine)
+    """Checked on the SAME connection before check-in, so the pool reset cannot mask a
+    session-level set_config(..., false) (RG1 review M2)."""
     user_id, session_id = uuid.uuid4(), uuid.uuid4()
-    with transaction(factory, user_id=user_id, session_id=session_id) as session:
-        assert session.execute(text("SELECT current_setting('app.user_id')")).scalar_one() == str(
-            user_id
-        )
-        assert session.execute(
-            text("SELECT current_setting('app.session_id')")
-        ).scalar_one() == str(session_id)
-        pid = session.execute(text("SELECT pg_backend_pid()")).scalar_one()
-    with transaction(factory) as session:
-        assert session.execute(text("SELECT pg_backend_pid()")).scalar_one() == pid
-        assert session.execute(
-            text("SELECT current_setting('app.user_id', true)")
-        ).scalar_one() in (None, "")
+    with app_engine.connect() as conn:
+        factory = sessionmaker(bind=conn)
+        with transaction(factory, user_id=user_id, session_id=session_id) as session:
+            assert session.execute(
+                text("SELECT current_setting('app.user_id')")
+            ).scalar_one() == str(user_id)
+            assert session.execute(
+                text("SELECT current_setting('app.session_id')")
+            ).scalar_one() == str(session_id)
+        assert not conn.in_transaction()  # transaction() committed
+        assert _context_on(conn) in (None, "")
 
 
 @pytest.mark.sec("SEC-DB-07")
 def test_transaction_rolls_back_on_error_and_clears_context(app_engine: Engine) -> None:
-    factory = session_factory(app_engine)
-    with pytest.raises(RuntimeError), transaction(factory, user_id=uuid.uuid4()):
-        raise RuntimeError
-    with transaction(factory) as session:
-        assert session.execute(
-            text("SELECT current_setting('app.user_id', true)")
-        ).scalar_one() in (None, "")
+    with app_engine.connect() as conn:
+        factory = sessionmaker(bind=conn)
+        with pytest.raises(RuntimeError), transaction(factory, user_id=uuid.uuid4()):
+            raise RuntimeError
+        assert _context_on(conn) in (None, "")
+
+
+@pytest.mark.sec("SEC-DB-07")
+def test_negative_control_session_level_set_config_survives_commit(app_engine: Engine) -> None:
+    """The same probe sees a session-level value survive, so the checks above are sensitive."""
+    user_id = str(uuid.uuid4())
+    with app_engine.connect() as conn:
+        with conn.begin():
+            conn.execute(text("SELECT set_config('app.user_id', :u, false)"), {"u": user_id})
+        assert _context_on(conn) == user_id
+
+
+@pytest.mark.sec("SEC-DB-07")
+def test_commit_inside_transaction_is_refused(app_engine: Engine) -> None:
+    """An early commit() would end the context mid-unit-of-work; it must fail closed."""
+    with app_engine.connect() as conn:
+        factory = sessionmaker(bind=conn)
+        with (
+            pytest.raises(EarlyCommitError),
+            transaction(factory, user_id=uuid.uuid4()) as session,
+        ):
+            session.commit()
+        assert not conn.in_transaction()
+        assert _context_on(conn) in (None, "")
 
 
 def test_set_context_rejects_unknown_setting(app_engine: Engine) -> None:

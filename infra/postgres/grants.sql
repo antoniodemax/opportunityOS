@@ -25,7 +25,11 @@ $$;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
--- L-1: no TRUNCATE through default privileges on anything app_migrator creates in this database.
+-- L-1, defense in depth: a NO-OP today. PostgreSQL's built-in defaults never grant TRUNCATE (or
+-- anything) on new tables to PUBLIC or other roles, so this revokes nothing; it only records the
+-- intent and would neutralise a future ALTER DEFAULT PRIVILEGES ... GRANT mistake. The real
+-- controls are the exact per-table grants of migrations/helpers.py grant_app_roles (which
+-- REVOKE ALL first) and the BEFORE TRUNCATE trigger (block_truncate), both tested.
 ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator
   REVOKE TRUNCATE ON TABLES FROM PUBLIC, app_api, app_worker;
 

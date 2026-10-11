@@ -7,12 +7,16 @@ Rules this module enforces for the API and the worker:
 - Request/job context is set only with ``SELECT set_config(name, :value, true)`` (bind
   parameter, transaction-local). ``SET``/``SET LOCAL`` with interpolated values and
   session-level ``set_config(..., false)`` are forbidden (DATABASE_SCHEMA 2.3, SEC-DB-07).
-- Every connection returned to the pool is rolled back and then ``RESET ALL`` is run and
-  committed, so no session-level ``SET`` (for example a raised
-  ``log_parameter_max_length_on_error``, a ``statement_timeout`` or a session ``set_config``)
-  survives check-in; the role defaults (``ALTER ROLE ... SET``) come back (SEC-DB-27, RK-16).
-  ``RESET ALL`` is used rather than ``DISCARD ALL``: psycopg 3 keeps a client-side cache of
-  server-side prepared statements, which ``DISCARD ALL`` would silently deallocate.
+- Every connection returned to the pool is rolled back and then ``DISCARD ALL`` is run in
+  autocommit (it cannot run inside a transaction block), so no session state survives
+  check-in (SEC-DB-27, RK-16): session-level ``SET``s (for example a raised
+  ``log_parameter_max_length_on_error``, a ``statement_timeout``) and session ``set_config``
+  values return to the role defaults (``ALTER ROLE ... SET``), and session advisory locks,
+  ``LISTEN`` registrations, ``WITH HOLD`` cursors (which could keep rows read under another
+  user's RLS context), SQL ``PREPARE``d statements, sequence ``currval`` state and temp
+  objects are dropped. ``RESET ALL`` alone resets only the parameters and was replaced after
+  the RG1 review (M1). psycopg 3 clears its own prepared-statement cache when it sees the
+  ``DISCARD ALL`` command status, so its auto-prepared statements are re-prepared safely.
 """
 
 from __future__ import annotations
@@ -59,20 +63,18 @@ def _reset_on_return(
 ) -> None:
     """Pool ``reset`` hook (replaces the default rollback; ``pool_reset_on_return=None``).
 
-    rollback ends any open or failed transaction; ``RESET ALL`` restores every run-time
-    parameter, including custom ``app.*`` placeholders, to the role/database default; the
-    commit makes the reset itself durable for the session and leaves the connection idle
-    (not "idle in transaction", which ``idle_in_transaction_session_timeout`` would kill).
+    rollback ends any open or failed transaction; ``DISCARD ALL`` then runs in autocommit and
+    clears every piece of session state (see the module docstring); autocommit is switched
+    back off so the next checkout gets the normal transactional connection.
     """
     dbapi_connection.rollback()
     if reset_state.terminate_only:
         return
-    cursor = dbapi_connection.cursor()
+    dbapi_connection.autocommit = True
     try:
-        cursor.execute("RESET ALL")
+        dbapi_connection.execute("DISCARD ALL")
     finally:
-        cursor.close()
-    dbapi_connection.commit()
+        dbapi_connection.autocommit = False
 
 
 def create_db_engine(
@@ -85,7 +87,7 @@ def create_db_engine(
         max_overflow=max_overflow,
         pool_timeout=POOL_TIMEOUT_S,
         pool_pre_ping=True,
-        pool_reset_on_return=None,  # replaced by _reset_on_return (rollback + RESET ALL)
+        pool_reset_on_return=None,  # replaced by _reset_on_return (rollback + DISCARD ALL)
         connect_args={"connect_timeout": CONNECT_TIMEOUT_S},
         hide_parameters=True,  # bound values never appear in exception text or logs
     )
@@ -106,6 +108,18 @@ def set_context(session: Session, name: str, value: str | uuid.UUID) -> None:
     )
 
 
+class EarlyCommitError(RuntimeError):
+    """``session.commit()`` was called inside ``transaction()`` (fail closed, SEC-DB-07)."""
+
+
+_IN_UNIT = "oos_in_transaction_unit"
+
+
+def _refuse_early_commit(session: Session) -> None:
+    if session.info.get(_IN_UNIT):
+        raise EarlyCommitError("commit() inside transaction() is not allowed")
+
+
 @contextmanager
 def transaction(
     factory: sessionmaker[Session],
@@ -116,11 +130,22 @@ def transaction(
     """One explicit transaction: commit on success, rollback on any exception.
 
     The optional context is set first, inside the same transaction, so it disappears at
-    commit or rollback (and the pool reset clears anything else).
+    commit or rollback (and the pool reset clears anything else). Calling
+    ``session.commit()`` inside the block raises ``EarlyCommitError`` and rolls the unit
+    back: an early commit would end the transaction-local context while the unit of work
+    continues (DATABASE_SCHEMA 2.3 rule 4a).
     """
-    with factory() as session, session.begin():
-        if user_id is not None:
-            set_context(session, "app.user_id", user_id)
-        if session_id is not None:
-            set_context(session, "app.session_id", session_id)
-        yield session
+    with factory() as session:
+        session.info[_IN_UNIT] = True
+        event.listen(session, "before_commit", _refuse_early_commit)
+        try:
+            with session.begin():
+                if user_id is not None:
+                    set_context(session, "app.user_id", user_id)
+                if session_id is not None:
+                    set_context(session, "app.session_id", session_id)
+                yield session
+                session.info[_IN_UNIT] = False  # normal end: the context manager commits
+        finally:
+            session.info.pop(_IN_UNIT, None)
+            event.remove(session, "before_commit", _refuse_early_commit)

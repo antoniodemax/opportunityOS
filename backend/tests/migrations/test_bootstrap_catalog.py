@@ -7,6 +7,7 @@ superuser; the superuser only created the scratch database and applied grants.sq
 from __future__ import annotations
 
 import pytest
+from migrations.helpers import grant_app_roles_sql
 from sqlalchemy.exc import DBAPIError
 
 from tests.conftest import DbCluster
@@ -140,13 +141,23 @@ def test_app_roles_cannot_call_pgcrypto(db_cluster: DbCluster, migrated_db: str,
 
 
 @pytest.mark.sec("SEC-DB-11")
-def test_default_privileges_never_grant_truncate(db_cluster: DbCluster, migrated_db: str) -> None:
-    """A table app_migrator creates gives no app role TRUNCATE, even after GRANT ALL ... (no)."""
+def test_grant_app_roles_removes_a_mistaken_grant_all(
+    db_cluster: DbCluster, migrated_db: str
+) -> None:
+    """The default-privileges REVOKE in grants.sql is a documented no-op; the control that
+    matters is grant_app_roles, which re-asserts exact grants after any mistake (RG1 L2)."""
     with connect(db_cluster, MIGRATOR, migrated_db) as conn, conn.begin():
         conn.exec_driver_sql("CREATE TABLE public.defaults_probe (id int)")
-        for role in APP_ROLES:
+        for role in APP_ROLES:  # PostgreSQL's built-in defaults grant nothing
             assert not has_table_privilege(conn, role, "public.defaults_probe", "TRUNCATE")
-            assert not has_table_privilege(conn, role, "public.defaults_probe", "SELECT")
+        conn.exec_driver_sql("GRANT ALL ON public.defaults_probe TO app_api")  # the mistake
+        assert has_table_privilege(conn, "app_api", "public.defaults_probe", "TRUNCATE")
+        for statement in grant_app_roles_sql("defaults_probe", api=["SELECT"]):
+            conn.exec_driver_sql(statement)
+        assert not has_table_privilege(conn, "app_api", "public.defaults_probe", "TRUNCATE")
+        for privilege in ("INSERT", "UPDATE", "DELETE", "REFERENCES", "TRIGGER"):
+            assert not has_table_privilege(conn, "app_api", "public.defaults_probe", privilege)
+        assert has_table_privilege(conn, "app_api", "public.defaults_probe", "SELECT")
         conn.exec_driver_sql("DROP TABLE public.defaults_probe")
 
 

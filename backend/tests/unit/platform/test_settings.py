@@ -341,3 +341,21 @@ def test_migrator_url_in_runtime_env_refused_in_local_envs_too(
     message = _refused()
     assert "MIGRATOR_DATABASE_URL" in message
     assert "hunter2" not in message
+
+
+# --- Superuser/migrator secrets and libpq service files in the runtime env (RG1 review L3) ---
+
+
+@pytest.mark.parametrize("app_env", ALL_ENVS)
+@pytest.mark.parametrize(
+    "var_name",
+    ["APP_MIGRATOR_DB_PASSWORD", "POSTGRES_PASSWORD", "PGSERVICE", "postgres_password"],
+)
+def test_privileged_db_variables_refused_in_every_env(
+    deployed_env: Env, set_env: Env, app_env: str, var_name: str
+) -> None:
+    deployed_env()
+    set_env(APP_ENV=app_env, **{var_name: "hunter2-value"})
+    message = _refused()
+    assert var_name.upper() in message
+    assert "hunter2" not in message
