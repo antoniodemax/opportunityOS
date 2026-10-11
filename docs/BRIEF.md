@@ -1,0 +1,19 @@
+# OPPORTUNITY OS — Product Brief (owner's directive, condensed)
+
+AI-powered career and technology intelligence command center; eventually a multi-user public SaaS.
+Core principle: the agent researches, ranks, explains, drafts, tests and organizes; the user retains control over every application submitted in their name. An external application page opening is not proof of submission.
+
+## Capabilities
+- Career profile: register/login/logout, verified email, password recovery; editable skills, experience, education, projects, credentials, portfolio links, seniority, role prefs, work arrangement, salary prefs, countries, relocation, sponsorship needs; resume upload -> untrusted draft facts the user reviews/confirms; export and deletion of personal data; never fabricate facts.
+- Job discovery: real data from documented APIs/feeds with permission; normalized job model, provenance, canonical links, dedup, freshness, filters, saved jobs, dismiss/report; source register (terms, limits, attribution, storage, geography, failure behavior); public != licensed.
+- Honest matching: explainable reproducible score components; fit separate from hard eligibility; worldwide remote vs country-restricted remote vs hybrid vs on-site; sponsorship = available/unavailable/unknown/unstated with evidence + link; missing data never proves eligibility; never a hiring probability; never legal immigration determination.
+- Application workspace: statuses + history; drafts from confirmed facts + JD; claim-to-evidence mapping, unsupported claims flagged; edit + versioning; fresh explicit job-specific approval before every supported submission action; approval invalidated when destination/documents/answers/version change; initial workflow = handoff to employer's page then user-confirmed status; provider submission integrations only when expressly authorized and permitted.
+- Technology intelligence: allowlisted official blogs/release feeds/advisories/reputable sources; normalize, dedup, tag, rank, summarize; source identity, URL, date; facts vs analysis; personalization by topics; why it matters + what to explore; retrieved content is untrusted (prompt injection never grants tools/permissions).
+- Security/ops: server-side authz + tenant isolation, secure sessions, protected document storage, rate limits, quotas, audit trails, privacy-aware logs, backups, deletion; tests for auth, authz, uploads, SSRF, XSS, CSRF, prompt injection, approval replay, cross-user access; monitoring, source health, worker retries, deploy/rollback docs; honest loading/empty/stale/error/partial-failure states.
+
+## Stack direction
+Frontend: React, TypeScript, Vite, Tailwind. Backend: Python, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL, separate background worker. AI: Claude API via provider abstraction, structured validated outputs, server-side quotas/timeouts/token limits/cost tracking. Infra: Docker Compose, GitHub Actions, pytest+HTTPX, Playwright, private object storage, Vercel frontend + managed backend/worker host + managed Postgres, structured redacted logs, error monitoring, tested backups. No microservices/Kubernetes/vector DB/agent framework without demonstrated need.
+
+## Phases
+0 Context/planning/design · 1 Secure job-discovery vertical slice (skeleton, auth, profile, Postgres+migrations, ONE compliant source adapter, normalized jobs, attribution, search/filter, saved/dismissed, deterministic baseline matching, CI, staging) · 2 Resume evidence + eligibility · 3 Application workspace (approval user/job/version/destination-specific, time-limited, single-use; replay/race tests) · 4 Technology intelligence · 5 Reliability + production security · 6 Public beta + portfolio polish · 7 Measured expansion.
+Full original directive wording on phase exit criteria: each phase completes only when its explicit exit criteria are verified.
