@@ -1,0 +1,222 @@
+# Opportunity OS local stack (P1-T02; ARCHITECTURE section 10, ADR 0009).
+# Setup: cp .env.example .env   (local-only placeholder values, no real secrets)
+# Bring-up: scripts/dev-up.sh   (the proven form is recorded in docs/PROGRESS.md, T02 evidence)
+# CI (T04 compose-smoke): docker compose -f compose.yaml -f compose.ci.yaml up -d --wait --build
+#
+# Every host port is bound to 127.0.0.1 only. Images are pinned to exact tags plus digest.
+# Required values use ${VAR:?...} so a missing .env fails loudly instead of falling back.
+#
+# Networks: `backend` (db, migrate, api, worker, mailpit) and `frontend` (web, api). Only api
+# is on both, so the web container cannot reach the database or Mailpit directly.
+
+name: opportunity-os
+
+x-db-name: &db_name opportunity
+
+# Settings shared by api and worker. Passed explicitly (no env_file) so that the
+# migrator credential and the Postgres superuser password never reach the runtime
+# processes (SEC-SEC-06, DATABASE_SCHEMA 2.1).
+x-runtime-env: &runtime_env
+  APP_ENV: ${APP_ENV:?APP_ENV is required; run cp .env.example .env}
+  DEBUG: ${DEBUG:-false}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  REGISTRATION_MODE: ${REGISTRATION_MODE:-invite_only}
+  PRIV4_RELEASE_CONDITION_PASSED: ${PRIV4_RELEASE_CONDITION_PASSED:-false}
+  EMAIL_ADAPTER: ${EMAIL_ADAPTER:-outbox}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_FROM: ${SMTP_FROM:-}
+  ADMIN_API_ENABLED: ${ADMIN_API_ENABLED:-false}
+
+# One backend image (api, worker, migrate). Only `api` declares `build`; the other two reuse
+# the tag with pull_policy: never (several services building one tag in parallel fails with
+# "image already exists" on this Compose version). Build it with `docker compose build api`.
+x-backend-image: &backend_image opportunity-os-backend:local
+
+services:
+  db:
+    image: postgres:17.11-bookworm@sha256:3645570cccdfa447589da9f57dd740faa29b30938e861289a5574b6ca6b03826
+    user: postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required; run cp .env.example .env}
+      POSTGRES_DB: *db_name
+      # Read only by infra/postgres/init-roles.sql on first init (empty volume).
+      APP_MIGRATOR_DB_PASSWORD: ${APP_MIGRATOR_DB_PASSWORD:?APP_MIGRATOR_DB_PASSWORD is required}
+      APP_API_DB_PASSWORD: ${APP_API_DB_PASSWORD:?APP_API_DB_PASSWORD is required}
+      APP_WORKER_DB_PASSWORD: ${APP_WORKER_DB_PASSWORD:?APP_WORKER_DB_PASSWORD is required}
+    # Logging (security review 6 and the P1-T02 review, F1): never log statements, bind
+    # parameters, DETAIL/CONTEXT lines (which can quote row values) or the text of a failing
+    # statement. Asserted with SHOW (SEC-DB-24). Same values on the managed host (P1-T29).
+    command:
+      - postgres
+      - -c
+      - log_statement=none
+      - -c
+      - log_duration=off
+      - -c
+      - log_min_duration_statement=-1
+      - -c
+      - log_min_duration_sample=-1
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_min_error_statement=panic
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./infra/postgres/init-roles.sql:/docker-entrypoint-initdb.d/10-init-roles.sql:ro
+    ports:
+      - "127.0.0.1:55432:5432"
+    networks: [backend]
+    healthcheck:
+      # -h 127.0.0.1: the init-time server listens on the unix socket only, so this
+      # turns healthy only after init-roles.sql has run and the real server is up.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "opportunity"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  migrate:
+    image: *backend_image
+    pull_policy: never
+    environment:
+      APP_ENV: ${APP_ENV:?APP_ENV is required; run cp .env.example .env}
+      # Only this one-shot release step receives the migrator credential.
+      MIGRATOR_DATABASE_URL: postgresql+psycopg://app_migrator:${APP_MIGRATOR_DB_PASSWORD:?APP_MIGRATOR_DB_PASSWORD is required}@db:5432/opportunity
+    # NO-OP until P1-T03 adds Alembic; P1-T03 replaces this with: alembic upgrade head
+    command:
+      - python
+      - -c
+      - "print('migrate: NO-OP until P1-T03 adds Alembic (documented in IMPLEMENTATION_PLAN P1-T02)')"
+    networks: [backend]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: *backend_image
+    environment:
+      <<: *runtime_env
+      CSRF_HMAC_SECRET: ${CSRF_HMAC_SECRET:-}
+      LIMITER_PEPPER: ${LIMITER_PEPPER:-}
+      DATABASE_URL: postgresql+psycopg://app_api:${APP_API_DB_PASSWORD:?APP_API_DB_PASSWORD is required}@db:5432/opportunity
+    # Dev: reload on source changes (ARCHITECTURE section 10); source is mounted read-only.
+    # compose.ci.yaml removes the mount and --reload so CI runs the image's own code.
+    command:
+      - uvicorn
+      - app.main:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --reload
+      - --reload-dir
+      - /app/app
+    volumes:
+      - ./backend/app:/app/app:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks: [backend, frontend]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    image: *backend_image
+    pull_policy: never
+    environment:
+      <<: *runtime_env
+      DATABASE_URL: postgresql+psycopg://app_worker:${APP_WORKER_DB_PASSWORD:?APP_WORKER_DB_PASSWORD is required}@db:5432/opportunity
+    # PLACEHOLDER until P1-T07 adds app.worker; P1-T07 replaces this with: python -m app.worker
+    command:
+      - python
+      - -c
+      - "import time; print('worker: NOT IMPLEMENTED until P1-T07; idling', flush=True); time.sleep(10**9)"
+    networks: [backend]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.29.0@sha256:0f93f36075f5f6fe428655d94299dda59b9a533d3fe9ce62909a72ac6fe455a9
+    user: "65534:65534"
+    ports:
+      - "127.0.0.1:8025:8025"   # web UI; SMTP (1025) is reachable only inside the backend network
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM node:22.22.2-bookworm-slim@sha256:9f6d5975c7dca860947d3915877f85607946403fc55349f39b4bc3688448bb6e
+        WORKDIR /app
+        RUN chown node:node /app
+        USER node
+        COPY --chown=node:node package.json package-lock.json ./
+        RUN npm ci --no-audit --no-fund
+    image: opportunity-os-web:local
+    environment:
+      # Read by vite.config.ts (server-side only; not a VITE_* variable, so never bundled).
+      API_PROXY_TARGET: http://api:8000
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
+    volumes:
+      - ./index.html:/app/index.html:ro
+      - ./vite.config.ts:/app/vite.config.ts:ro
+      - ./tsconfig.json:/app/tsconfig.json:ro
+      - ./tsconfig.app.json:/app/tsconfig.app.json:ro
+      - ./tsconfig.node.json:/app/tsconfig.node.json:ro
+      - ./src:/app/src:ro
+      - ./public:/app/public:ro
+    ports:
+      - "127.0.0.1:5173:5173"
+    networks: [frontend]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  backend:
+  frontend:
+
+volumes:
+  db-data:

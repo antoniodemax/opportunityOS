@@ -24,6 +24,7 @@ SETTING_ENV_NAMES = (
     "SMTP_FROM",
     "ADMIN_API_ENABLED",
     "MIGRATOR_DATABASE_URL",
+    "DATABASE_URL",
 )
 
 DEPLOYED_ENVS = ("staging", "production")

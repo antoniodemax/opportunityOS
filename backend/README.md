@@ -27,37 +27,35 @@ curl -fsS localhost:8000/api/v1/meta/features
 when it is unset or not one of `development | test | staging | production`. The test suite sets
 `APP_ENV=test` itself (`tests/conftest.py`). From P1-T02, Docker Compose consumes `.env` instead.
 
-## Configuration policy (D-P1-7)
+## Docker Compose (P1-T02)
 
-Settings are read from environment variables (`.env.example` lists all of them).
-In `APP_ENV=development`/`test` missing or weak secrets are replaced by ephemeral ones with a WARNING.
-In any other environment startup is refused, naming the variable (never its value), for:
+From the repo root (`compose.yaml`; image is `backend/Dockerfile`: uv 0.12.3, `python:3.12.13-slim-bookworm`,
+deps from `uv.lock` via `uv sync --frozen --no-dev`, runs as non-root uid 10001):
 
-- missing or weak `CSRF_HMAC_SECRET` / `LIMITER_PEPPER` (weak = leading/trailing whitespace, fewer
-  than 32 characters, fewer than 16 distinct characters, or a placeholder word anywhere, case-insensitive:
-  `change-me`, `placeholder`, `example`, `secret`, `password`, `dev-only`, `test`, ...);
-- `CSRF_HMAC_SECRET` equal to `LIMITER_PEPPER`;
-- `DEBUG=true`; `REGISTRATION_MODE=open` without `PRIV4_RELEASE_CONDITION_PASSED=true`;
-- the DEV-ONLY `outbox` email adapter, or `EMAIL_ADAPTER=smtp` without `SMTP_HOST` and `SMTP_FROM`;
-- `ADMIN_API_ENABLED=true` (no admin TOTP yet);
-- `MIGRATOR_DATABASE_URL` present in the runtime environment (any letter case).
+```bash
+cp -n .env.example .env          # local-only placeholder values
+scripts/dev-up.sh                # = docker compose up -d --wait --build (proven form, see docs/PROGRESS.md)
+curl -fsS localhost:8000/healthz # api; web on http://localhost:5173 (proxies /api), Mailpit UI on :8025
+docker compose down              # add -v to also drop the local database volume
+```
 
-Invalid enum values (`APP_ENV`, `LOG_LEVEL` = `DEBUG|INFO|WARNING|ERROR`, `REGISTRATION_MODE`,
-`EMAIL_ADAPTER`) are refused in every environment. Generate secrets with
-`python -c "import secrets; print(secrets.token_urlsafe(48))"` (one per variable).
+Services: `db` (`postgres:17.11-bookworm`, pinned by digest, `127.0.0.1:55432`, roles from
+`infra/postgres/init-roles.sql`), `migrate` (one-shot; NO-OP until P1-T03 adds Alembic), `api`
+(uvicorn `--reload`, `backend/app` mounted read-only), `worker` (idle placeholder until P1-T07),
+`mailpit`, `web` (Vite dev server). `api`, `worker` and `migrate` share one image,
+`opportunity-os-backend:local`, built by the `api` service (`docker compose build api`). Networks: `backend`
+(db, migrate, api, worker, mailpit) and `frontend` (web, api). Only `migrate` receives the migrator credential
+(`MIGRATOR_DATABASE_URL`); `api`/`worker` get `DATABASE_URL` for `app_api`/`app_worker` and an explicit
+environment list (no `env_file`), so `POSTGRES_PASSWORD` and `APP_MIGRATOR_DB_PASSWORD` never reach them.
+To send dev email to Mailpit set `EMAIL_ADAPTER=smtp`, `SMTP_HOST=mailpit`, `SMTP_FROM=no-reply@localhost`.
 
-## Logging
+Host-side database work (P1-T03+): `docker compose up -d --wait db`, then in that shell only export
+`MIGRATOR_DATABASE_URL=postgresql+psycopg://app_migrator:localdev@127.0.0.1:55432/opportunity` (alembic),
+`DATABASE_URL=postgresql+psycopg://app_api:localdev@127.0.0.1:55432/opportunity` (a host-run api) and
+`TEST_ADMIN_URL=postgresql+psycopg://postgres:localdev@127.0.0.1:55432/postgres` (test harness).
+`DATABASE_URL` is for `app_api`/`app_worker` only: Settings refuses to start, in every environment,
+when its user is `app_migrator` or `postgres` (userinfo or `?user=`), naming the variable only.
 
-Structured JSON, allow-listed fields only (`app/platform/logging.py`): request id, route template,
-status, duration, user-agent family, coarse error code and exception class. Anything else is dropped.
-
-## Ops endpoints
-
-`GET /healthz` (liveness), `GET /readyz` (readiness; DB and migration checks arrive in P1-T03),
-`GET /api/v1/meta/features` (public capability flags; `email` is true only with
-`EMAIL_ADAPTER=smtp` plus `SMTP_HOST` and `SMTP_FROM`; `ip_limits` is omitted in production).
-`/docs`, `/redoc` and `/openapi.json` are served only in `development`/`test`.
-
-HTTP errors keep their 4xx status and stable code (unmapped 4xx use `BAD_REQUEST` with the original
-status; 5xx other than 503 become `INTERNAL_ERROR`/500) and keep `Allow`, `Retry-After` and
-`WWW-Authenticate` headers.
+CI (P1-T04 `compose-smoke`): `docker compose -f compose.yaml -f compose.ci.yaml up -d --wait --build`
+(or `COMPOSE_FILE=compose.yaml:compose.ci.yaml scripts/dev-up.sh`). `compose.ci.yaml` removes the api
+source bind mount and `--reload`, so CI runs the code baked into the image.

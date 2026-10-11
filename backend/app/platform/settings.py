@@ -11,6 +11,7 @@ import logging
 import os
 import secrets
 from typing import Literal
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from pydantic import SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -46,6 +47,9 @@ _PLACEHOLDER_WORDS = (
 )
 # Credential that must live only in the release/migrate step (SEC-SEC-06).
 MIGRATOR_ENV_VARS = ("MIGRATOR_DATABASE_URL",)
+# Roles that must never be the runtime DATABASE_URL user, in any environment: the migrator
+# owns every object (DATABASE_SCHEMA 2.1) and postgres is the superuser (P1-T02 review F3).
+PRIVILEGED_DB_ROLES: frozenset[str] = frozenset({"app_migrator", "postgres"})
 
 
 class SettingsError(RuntimeError):
@@ -72,6 +76,10 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
 
     admin_api_enabled: bool = False
+
+    # Runtime role connection (app_api for the API, app_worker for the worker). Optional until
+    # P1-T03 wires the engine; never the migrator or superuser role.
+    database_url: SecretStr | None = None
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -104,6 +112,20 @@ def _migrator_vars_present() -> list[str]:
     return [name for name in MIGRATOR_ENV_VARS if name in present]
 
 
+def _database_url_users(url: str) -> set[str]:
+    """Every user name a libpq-style URL can carry: the userinfo part and ?user=."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return set()
+    users: set[str] = set()
+    if parts.username:
+        users.add(unquote(parts.username))
+    for value in parse_qs(parts.query).get("user", []):
+        users.add(value)
+    return {user.strip().lower() for user in users}
+
+
 def _env_names(error: ValidationError) -> list[str]:
     names: list[str] = []
     for item in error.errors(include_input=False, include_url=False):
@@ -123,6 +145,16 @@ def load_settings() -> Settings:
 
     problems: list[str] = []
     updates: dict[str, SecretStr] = {}
+
+    # Every environment, local included: a runtime process must never connect as the
+    # migrator or superuser role (the message names the variable only, never the URL).
+    if raw.database_url is not None and (
+        _database_url_users(raw.database_url.get_secret_value()) & PRIVILEGED_DB_ROLES
+    ):
+        problems.append(
+            "DATABASE_URL must use the app_api or app_worker role, "
+            "never app_migrator or postgres (use MIGRATOR_DATABASE_URL for migrations)"
+        )
 
     if raw.is_local:
         for field in ("csrf_hmac_secret", "limiter_pepper"):

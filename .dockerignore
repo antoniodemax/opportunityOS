@@ -1,0 +1,6 @@
+# Root build context is used only by the compose `web` service (dependency layer).
+# Allow-list: everything is excluded except the npm manifest and lockfile.
+# Source files are bind-mounted read-only at runtime, never copied into the image.
+*
+!package.json
+!package-lock.json

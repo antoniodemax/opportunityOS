@@ -1,0 +1,15 @@
+# CI override for the local stack (P1-T02 review F6; used by P1-T04 compose-smoke).
+# Usage: docker compose -f compose.yaml -f compose.ci.yaml up -d --wait --build
+# The api runs the code baked into the image (no bind mount, no --reload), so CI tests the
+# artifact that would ship, not the runner's working tree.
+services:
+  api:
+    volumes: !reset []
+    command:
+      - uvicorn
+      - app.main:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"

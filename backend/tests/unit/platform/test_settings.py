@@ -217,6 +217,48 @@ def test_settings_model_has_no_migrator_field() -> None:
     assert not [name for name in Settings.model_fields if "migrator" in name]
 
 
+# --- DATABASE_URL must never carry the migrator or superuser role (P1-T02 review F3) --------
+
+ALL_ENVS = ("development", "test", "staging", "production")
+
+
+@pytest.mark.parametrize("app_env", ALL_ENVS)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg://app_migrator:hunter2@db:5432/opportunity",
+        "postgresql+psycopg://postgres:hunter2@127.0.0.1:55432/postgres",
+        "postgresql://APP_MIGRATOR:hunter2@db/opportunity",
+        "postgresql://app%5Fmigrator:hunter2@db/opportunity",
+        "postgresql://app_api:hunter2@db/opportunity?user=postgres",
+    ],
+)
+def test_database_url_with_privileged_role_refused_in_every_env(
+    deployed_env: Env, set_env: Env, app_env: str, url: str
+) -> None:
+    deployed_env()
+    set_env(APP_ENV=app_env, DATABASE_URL=url)
+    message = _refused()
+    assert "DATABASE_URL" in message
+    assert "hunter2" not in message
+    assert "@db" not in message
+
+
+@pytest.mark.parametrize("app_env", ALL_ENVS)
+@pytest.mark.parametrize("role", ["app_api", "app_worker"])
+def test_database_url_with_app_role_accepted(
+    deployed_env: Env, set_env: Env, app_env: str, role: str
+) -> None:
+    deployed_env()
+    set_env(APP_ENV=app_env, DATABASE_URL=f"postgresql+psycopg://{role}:pw@db:5432/opportunity")
+    settings = load_settings()
+    assert settings.database_url is not None
+
+
+def test_database_url_is_optional() -> None:
+    assert load_settings().database_url is None
+
+
 # --- Email capability flag (features.email) ---------------------------------------------------
 
 
