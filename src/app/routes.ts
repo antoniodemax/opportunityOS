@@ -65,13 +65,18 @@ export function toInternalPath(target: string): string | null {
   if (!target.startsWith('/') || target.startsWith('//')) return null
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u0020\u007f-\u009f\\]/.test(target)) return null
+  // Dot segments (literal or %2e-encoded) are refused outright: resolving them can collapse the
+  // path into a protocol-relative "//host" (re-review M2).
+  if (/%2e/i.test(target) || (target.split(/[?#]/, 1)[0] ?? '').split('/').some((seg) => seg === '.' || seg === '..')) {
+    return null
+  }
   let url: URL
   try {
     url = new URL(target, PROBE_ORIGIN)
   } catch {
     return null
   }
-  if (url.origin !== PROBE_ORIGIN) return null
+  if (url.origin !== PROBE_ORIGIN || url.pathname.startsWith('//')) return null
   return `${url.pathname}${url.search}${url.hash}`
 }
 

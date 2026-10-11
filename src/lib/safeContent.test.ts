@@ -169,3 +169,13 @@ test('cuts never split a surrogate pair (review L3)', () => {
   assert.equal(node.text.length, SAFE_LIMITS.maxTextLength - 1, 'the half pair is dropped, not kept')
   assert.doesNotMatch(node.text, /[\uD800-\uDBFF]$/, 'no dangling high surrogate')
 })
+
+test('links without text fall back to the host and count toward the text budget (re-review L3)', () => {
+  const href = `https://example.com/${'a'.repeat(2000)}`
+  const para = { type: 'paragraph', children: Array.from({ length: 3000 }, () => ({ type: 'link', href, children: [] })) }
+  const out = normalizeSafeTree(Array.from({ length: 5 }, () => para))
+  const text = JSON.stringify(out).match(/"text":"[^"]*"/g) ?? []
+  const total = text.reduce((n, t) => n + t.length - 9, 0)
+  assert.ok(total <= SAFE_LIMITS.maxTotalText, `total ${total}`)
+  assert.ok(!JSON.stringify(out).includes(`"text":"${href}"`))
+})

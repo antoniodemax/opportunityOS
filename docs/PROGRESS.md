@@ -257,3 +257,7 @@ Review fixes (independent review of 5b136c1, "accept with fixes"; applied 2026-1
 Re-run after fixes: `npm run lint` rc 0; `npm run typecheck` rc 0; `npm test -- --run` rc 0 `# tests 82 # pass 82 # fail 0`; `npm run build` rc 0 (247.61 kB, 77.55 kB gzip); `npm run size` `PASS: initial JS 76.76 kB gzip, budget 200 kB`; `npm audit --audit-level=high` `found 0 vulnerabilities`; `grep -rn dangerouslySetInnerHTML src` no output.
 
 Next command: re-review of the T13 fix diff, then owner decision on D-002 to replace the node:test fallback.
+
+### T13 re-review fixes (2026-10-11)
+- M2 reopened by re-review: dot-segment collapse to `//evil.com`. Fixed: `toInternalPath` refuses any `.`/`..` segment or `%2e`, and rejects a normalized pathname starting with `//`; six vectors added. L3 leftover: empty-text links fall back to the host and are charged to the text budget; test added.
+- `npm test`: 84 pass, 0 fail; lint, typecheck, build pass; size 76.79 kB gzip of 200 kB.

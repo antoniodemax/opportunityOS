@@ -51,11 +51,19 @@ test('only app-relative paths can be navigated to (review M2 vectors)', () => {
 test('internal paths are returned normalized (pathname + search + hash)', () => {
   assert.equal(toInternalPath('/profile'), '/profile')
   assert.equal(toInternalPath('/jobs?q=a b'.replace(' ', '%20') + '#top'), '/jobs?q=a%20b#top')
-  assert.equal(toInternalPath('/a/../profile'), '/profile')
-  assert.equal(toInternalPath('/a/%2e%2e/profile'), '/profile')
+  // Dot segments are refused rather than resolved (re-review M2).
+  assert.equal(toInternalPath('/a/../profile'), null)
+  assert.equal(toInternalPath('/a/%2e%2e/profile'), null)
   assert.equal(toInternalPath('/x?next=//evil.example'), '/x?next=//evil.example')
 })
 
 test('document titles name the page and the product', () => {
   assert.equal(documentTitle(matchRoute('/profile')), 'Profile · Opportunity OS')
+})
+
+test('dot-segment collapse to a protocol-relative URL is refused (re-review M2)', () => {
+  for (const v of ['/..//evil.com', '/.//evil.com', '/a/..//evil.com', '/x/%2e%2e//evil.com', '/%2e//evil.com', '/.%2e//evil.com/path?q#h']) {
+    assert.equal(toInternalPath(v), null, v)
+    assert.equal(isInternalPath(v), false, v)
+  }
 })

@@ -131,7 +131,10 @@ function normalizeInline(node: unknown, depth: number, budget: Budget, inLink: b
       const href = typeof node.href === 'string' ? safeHref(node.href) : null
       // A link with a rejected URL keeps its words but loses the link (no silent drop of text).
       if (href === null) return children.length === 0 ? null : children
-      return [{ type: 'link', href, children: children.length === 0 ? [{ type: 'text', text: href }] : children }]
+      if (children.length > 0) return [{ type: 'link', href, children }]
+      // No link text: show only the host, charged to the text budget (re-review L3).
+      const fallback = cleanText(new URL(href).host, budget)
+      return fallback === null || fallback === '' ? null : [{ type: 'link', href, children: [{ type: 'text', text: fallback }] }]
     }
     default:
       // Unknown inline node: keep any text it carries, never its type.
