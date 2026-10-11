@@ -291,3 +291,53 @@ def test_smtp_adapter_without_host_or_from_gives_email_feature_false(
 def test_secret_not_in_repr() -> None:
     settings = load_settings()
     assert settings.csrf_hmac_secret.get_secret_value() not in repr(settings)
+
+
+# --- libpq PGUSER fallback and the migrator URL in the runtime env (T03 coordinator note) ----
+# A DATABASE_URL without a user makes libpq use PGUSER; a privileged PGUSER must be refused the
+# same way as a privileged user in the URL, in every environment.
+
+
+@pytest.mark.parametrize("app_env", ALL_ENVS)
+@pytest.mark.parametrize("pguser", ["postgres", "app_migrator", "APP_MIGRATOR", " postgres "])
+def test_userless_database_url_with_privileged_pguser_refused(
+    deployed_env: Env, set_env: Env, monkeypatch: pytest.MonkeyPatch, app_env: str, pguser: str
+) -> None:
+    deployed_env()
+    set_env(APP_ENV=app_env, DATABASE_URL="postgresql+psycopg://db:5432/opportunity")
+    monkeypatch.setenv("PGUSER", pguser)
+    message = _refused()
+    assert "PGUSER" in message
+    assert "@db" not in message
+
+
+@pytest.mark.parametrize("app_env", ALL_ENVS)
+def test_privileged_pguser_refused_even_without_database_url(
+    deployed_env: Env, set_env: Env, monkeypatch: pytest.MonkeyPatch, app_env: str
+) -> None:
+    deployed_env()
+    set_env(APP_ENV=app_env)
+    monkeypatch.setenv("PGUSER", "app_migrator")
+    assert "PGUSER" in _refused()
+
+
+@pytest.mark.parametrize("app_env", ALL_ENVS)
+@pytest.mark.parametrize("pguser", ["app_api", "app_worker"])
+def test_app_role_pguser_with_userless_url_accepted(
+    deployed_env: Env, set_env: Env, monkeypatch: pytest.MonkeyPatch, app_env: str, pguser: str
+) -> None:
+    deployed_env()
+    set_env(APP_ENV=app_env, DATABASE_URL="postgresql+psycopg://db:5432/opportunity")
+    monkeypatch.setenv("PGUSER", pguser)
+    assert load_settings().database_url is not None
+
+
+@pytest.mark.parametrize("app_env", ["development", "test"])
+@pytest.mark.parametrize("var_name", ["MIGRATOR_DATABASE_URL", "migrator_database_url"])
+def test_migrator_url_in_runtime_env_refused_in_local_envs_too(
+    set_env: Env, app_env: str, var_name: str
+) -> None:
+    set_env(APP_ENV=app_env, **{var_name: "postgresql://app_migrator:hunter2@db/x"})
+    message = _refused()
+    assert "MIGRATOR_DATABASE_URL" in message
+    assert "hunter2" not in message

@@ -1,4 +1,4 @@
-# Build context for backend/Dockerfile. Only pyproject.toml, uv.lock, .python-version and app/ are copied.
+# Build context for backend/Dockerfile. Only pyproject.toml, uv.lock, .python-version, app/, alembic.ini and migrations/ are copied.
 .venv
 **/.venv
 **/__pycache__

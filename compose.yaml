@@ -69,6 +69,8 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./infra/postgres/init-roles.sql:/docker-entrypoint-initdb.d/10-init-roles.sql:ro
+      # P1-T03: idempotent database-level grants, owner-role membership and role settings.
+      - ./infra/postgres/grants.sql:/docker-entrypoint-initdb.d/20-grants.sql:ro
     ports:
       - "127.0.0.1:55432:5432"
     networks: [backend]
@@ -89,11 +91,8 @@ services:
       APP_ENV: ${APP_ENV:?APP_ENV is required; run cp .env.example .env}
       # Only this one-shot release step receives the migrator credential.
       MIGRATOR_DATABASE_URL: postgresql+psycopg://app_migrator:${APP_MIGRATOR_DB_PASSWORD:?APP_MIGRATOR_DB_PASSWORD is required}@db:5432/opportunity
-    # NO-OP until P1-T03 adds Alembic; P1-T03 replaces this with: alembic upgrade head
-    command:
-      - python
-      - -c
-      - "print('migrate: NO-OP until P1-T03 adds Alembic (documented in IMPLEMENTATION_PLAN P1-T02)')"
+    # P1-T03: apply every migration as app_migrator (alembic.ini and migrations/ are in the image).
+    command: ["alembic", "upgrade", "head"]
     networks: [backend]
     depends_on:
       db:

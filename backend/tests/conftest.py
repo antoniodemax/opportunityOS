@@ -25,6 +25,7 @@ SETTING_ENV_NAMES = (
     "ADMIN_API_ENABLED",
     "MIGRATOR_DATABASE_URL",
     "DATABASE_URL",
+    "PGUSER",
 )
 
 DEPLOYED_ENVS = ("staging", "production")
@@ -114,3 +115,127 @@ def app() -> FastAPI:
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app, raise_server_exceptions=False) as test_client:
         yield test_client
+
+
+# --- Database fixtures (P1-T03; TEST_STRATEGY 4.2) --------------------------------------------
+# Tests that need Postgres use the `db_cluster` / `scratch_db` / `migrated_db` fixtures. The
+# harness connects as the superuser ONLY to create and drop scratch databases and to apply the
+# bootstrap (infra/postgres/grants.sql); every assertion about privileges runs as app_api,
+# app_worker or app_migrator. Inputs (never hard-coded):
+#   TEST_ADMIN_URL            superuser URL, e.g. postgresql+psycopg://postgres:...@127.0.0.1:55432/postgres
+#   APP_MIGRATOR_DB_PASSWORD, APP_API_DB_PASSWORD, APP_WORKER_DB_PASSWORD   (same names as .env)
+# Without them the DB tests are SKIPPED with a "BLOCKED:" reason (visible in -ra); with
+# REQUIRE_DB_TESTS=1 (CI) they FAIL instead, so a missing database can never pass silently.
+
+import dataclasses  # noqa: E402
+import uuid as _uuid  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+GRANTS_SQL = REPO_ROOT / "infra" / "postgres" / "grants.sql"
+DB_ROLE_PASSWORD_ENV = {
+    "app_migrator": "APP_MIGRATOR_DB_PASSWORD",
+    "app_api": "APP_API_DB_PASSWORD",
+    "app_worker": "APP_WORKER_DB_PASSWORD",
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class DbCluster:
+    admin_url: str
+    passwords: dict[str, str]
+
+    def url(self, role: str, database: str) -> str:
+        from sqlalchemy.engine import make_url
+
+        if role == "postgres":
+            return make_url(self.admin_url).set(database=database).render_as_string(False)
+        return (
+            make_url(self.admin_url)
+            .set(username=role, password=self.passwords[role], database=database)
+            .render_as_string(False)
+        )
+
+    def admin_exec(self, *statements: str, database: str = "postgres") -> None:
+        from sqlalchemy import create_engine, pool
+
+        engine = create_engine(
+            self.url("postgres", database), poolclass=pool.NullPool, isolation_level="AUTOCOMMIT"
+        )
+        try:
+            with engine.connect() as conn:
+                raw = conn.connection.driver_connection  # psycopg: no params, no % parsing
+                assert raw is not None
+                for statement in statements:
+                    raw.execute(statement)
+        finally:
+            engine.dispose()
+
+
+def _db_blocked(reason: str) -> None:
+    if os.environ.get("REQUIRE_DB_TESTS") == "1":
+        pytest.fail(f"BLOCKED (REQUIRE_DB_TESTS=1): {reason}")
+    pytest.skip(f"BLOCKED: {reason}")
+
+
+@pytest.fixture(scope="session")
+def db_cluster() -> DbCluster:
+    admin_url = os.environ.get("TEST_ADMIN_URL", "")
+    missing = [name for name in DB_ROLE_PASSWORD_ENV.values() if not os.environ.get(name)]
+    if not admin_url or missing:
+        _db_blocked(
+            "set TEST_ADMIN_URL and "
+            + ", ".join(DB_ROLE_PASSWORD_ENV.values())
+            + " (docker compose up -d --wait db; see backend/README.md)"
+        )
+    cluster = DbCluster(
+        admin_url=admin_url,
+        passwords={role: os.environ[env] for role, env in DB_ROLE_PASSWORD_ENV.items()},
+    )
+    try:
+        cluster.admin_exec("SELECT 1")
+    except Exception as exc:  # pragma: no cover - environment dependent
+        _db_blocked(f"cannot connect with TEST_ADMIN_URL ({type(exc).__name__})")
+    return cluster
+
+
+def create_scratch_database(cluster: DbCluster) -> str:
+    """Empty database owned by app_migrator with the bootstrap grants applied."""
+    name = f"oos_t_{_uuid.uuid4().hex[:12]}"
+    cluster.admin_exec(f'CREATE DATABASE "{name}" OWNER app_migrator')
+    try:
+        cluster.admin_exec(GRANTS_SQL.read_text(encoding="utf-8"), database=name)
+    except BaseException:
+        drop_scratch_database(cluster, name)
+        raise
+    return name
+
+
+def drop_scratch_database(cluster: DbCluster, name: str) -> None:
+    cluster.admin_exec(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+@pytest.fixture
+def scratch_db(db_cluster: DbCluster) -> Iterator[str]:
+    name = create_scratch_database(db_cluster)
+    try:
+        yield name
+    finally:
+        drop_scratch_database(db_cluster, name)
+
+
+def alembic_cfg(cluster: DbCluster, database: str) -> object:
+    from app.platform.migrate import alembic_config
+
+    cfg = alembic_config()
+    cfg.attributes["migrator_url"] = cluster.url("app_migrator", database)
+    cfg.attributes["skip_logging_config"] = True
+    return cfg
+
+
+@pytest.fixture
+def migrated_db(db_cluster: DbCluster, scratch_db: str) -> str:
+    from alembic import command
+
+    command.upgrade(alembic_cfg(db_cluster, scratch_db), "head")  # type: ignore[arg-type]
+    return scratch_db

@@ -7,8 +7,8 @@
 -- Production roles are created by the owner through the bootstrap doc (P1-T29), never here.
 --
 -- Role model: docs/DATABASE_SCHEMA.md section 2.1 (single source of truth).
--- Grants on tables/functions are NOT made here: they arrive with migrations (P1-T03+,
--- infra/postgres/grants.sql and backend/migrations/helpers.py).
+-- This file creates roles only. Database-level grants are in grants.sql (run right after it);
+-- table/function grants arrive with migrations (backend/migrations/helpers.py).
 
 \getenv migrator_password APP_MIGRATOR_DB_PASSWORD
 \getenv api_password APP_API_DB_PASSWORD
@@ -55,27 +55,8 @@ CREATE ROLE purge_owner    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICA
 CREATE ROLE admin_owner    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE limiter_owner  NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
--- app_migrator owns the application database (and therefore schema public, which is
--- owned by pg_database_owner since PostgreSQL 15) and runs all DDL.
-ALTER DATABASE :"app_db" OWNER TO app_migrator;
-
--- Hardening that P1-T03 assigns to this bootstrap (IMPLEMENTATION_PLAN P1-T03 item 2).
-REVOKE TEMPORARY ON DATABASE :"app_db" FROM PUBLIC;
--- The database owner holds TEMPORARY through the owner's default ACL; migrations never need
--- temp tables (P1-T02 review F8).
-REVOKE TEMPORARY ON DATABASE :"app_db" FROM app_migrator;
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator REVOKE TRUNCATE ON TABLES FROM PUBLIC, app_api, app_worker;
-
--- Per-role timeouts (DATABASE_SCHEMA 2.1 M-5; proposed values, DECISIONS D-009).
-ALTER ROLE app_api SET lock_timeout = '3s';
-ALTER ROLE app_api SET idle_in_transaction_session_timeout = '30s';
-ALTER ROLE app_api SET statement_timeout = '15s';
-ALTER ROLE app_worker SET lock_timeout = '3s';
-ALTER ROLE app_worker SET idle_in_transaction_session_timeout = '60s';
-ALTER ROLE app_worker SET statement_timeout = '120s';
-
--- log_parameter_max_length_on_error has `user` context (any session may SET it), so it is
--- also pinned per role; pools RESET ALL on check-in (DATABASE_SCHEMA 2.1, P1-T02 review F2).
-ALTER ROLE app_api SET log_parameter_max_length_on_error = 0;
-ALTER ROLE app_worker SET log_parameter_max_length_on_error = 0;
+-- Database ownership, TEMP/CREATE revocations, default privileges, the app_migrator SET-only
+-- membership in the owner roles, per-role timeouts and the per-role logging pin are applied by
+-- infra/postgres/grants.sql (P1-T03), which Compose runs next as 20-grants.sql. That file is
+-- plain idempotent SQL, so the managed-host bootstrap (P1-T29) and the test harness run the
+-- very same statements.

@@ -4,9 +4,12 @@ version = "0.1.0"
 description = "Opportunity OS backend (FastAPI modular monolith)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.20.0",
     "fastapi>=0.143.0",
+    "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.0",
     "pydantic-settings>=2.15.0",
+    "sqlalchemy>=2.1.4",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -40,13 +43,17 @@ ignore = ["N818"]  # error classes mirror API_SPEC 1.5 names (NotFound, Conflict
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["app"]
+files = ["app", "migrations"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers"
+markers = [
+    "sec(id): canonical security test id (SECURITY.md 13/17), e.g. SEC-DB-10",
+    "db: needs Postgres (TEST_ADMIN_URL); BLOCKED skip without it, FAIL with REQUIRE_DB_TESTS=1",
+]
 
 [tool.coverage.run]
 source = ["app"]

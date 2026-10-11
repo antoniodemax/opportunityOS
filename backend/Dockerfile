@@ -23,6 +23,9 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 # Code is owned by root and read-only for the runtime user.
 COPY app ./app
+# P1-T03: the migrate step runs `alembic upgrade head`; the api reads the shipped head for /readyz.
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

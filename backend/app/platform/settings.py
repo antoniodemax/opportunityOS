@@ -112,6 +112,15 @@ def _migrator_vars_present() -> list[str]:
     return [name for name in MIGRATOR_ENV_VARS if name in present]
 
 
+def _pguser_values() -> set[str]:
+    """PGUSER values in the environment (name matched case-insensitively, value normalized)."""
+    return {
+        value.strip().lower()
+        for key, value in os.environ.items()
+        if key.upper() == "PGUSER" and value.strip()
+    }
+
+
 def _database_url_users(url: str) -> set[str]:
     """Every user name a libpq-style URL can carry: the userinfo part and ?user=."""
     try:
@@ -155,6 +164,14 @@ def load_settings() -> Settings:
             "DATABASE_URL must use the app_api or app_worker role, "
             "never app_migrator or postgres (use MIGRATOR_DATABASE_URL for migrations)"
         )
+    # libpq falls back to PGUSER when the URL names no user, so a privileged PGUSER is refused
+    # too (whether or not DATABASE_URL is set: any later libpq connection would inherit it).
+    if _pguser_values() & PRIVILEGED_DB_ROLES:
+        problems.append("PGUSER must not be app_migrator or postgres in the API/worker environment")
+    # The migrator credential belongs only to the release/migrate step (SEC-SEC-06), in every
+    # environment: a host-run api must not share a shell that exported it.
+    for name in _migrator_vars_present():
+        problems.append(f"{name} must not be present in the API/worker environment")
 
     if raw.is_local:
         for field in ("csrf_hmac_secret", "limiter_pepper"):
@@ -187,8 +204,6 @@ def load_settings() -> Settings:
             problems.append("SMTP_HOST and SMTP_FROM are required when EMAIL_ADAPTER=smtp")
         if raw.admin_api_enabled and not ADMIN_TOTP_IMPLEMENTED:
             problems.append("ADMIN_API_ENABLED=true is refused until admin TOTP exists")
-        for name in _migrator_vars_present():
-            problems.append(f"{name} must not be present in the API/worker environment")
 
     if problems:
         raise SettingsError(f"Refusing to start (APP_ENV={raw.app_env}): " + "; ".join(problems))

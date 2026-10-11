@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, cast
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.platform import context
+from app.platform.db import create_db_engine
 from app.platform.errors import AppError, ErrorDetail, error_response
 from app.platform.logging import configure_logging
 from app.platform.middleware import RequestContextMiddleware
+from app.platform.migrate import database_ready
 from app.platform.settings import Settings, load_settings
 
 # Framework/library HTTPExceptions: keep the 4xx status, map it to a stable code.
@@ -84,7 +89,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     configure_logging(settings.log_level)
 
+    # Runtime role engine (app_api). Creating it does not connect; the pool resets every
+    # connection on check-in (app.platform.db). None until DATABASE_URL is configured.
+    engine = (
+        create_db_engine(settings.database_url.get_secret_value())
+        if settings.database_url is not None
+        else None
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        if engine is not None:
+            engine.dispose()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Opportunity OS API",
         debug=False,  # never honour DEBUG for tracebacks in responses
         docs_url="/docs" if settings.is_local else None,
@@ -92,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if settings.is_local else None,
     )
     app.state.settings = settings
+    app.state.db_engine = engine
 
     app.add_exception_handler(AppError, _app_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
@@ -103,9 +124,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/readyz", include_in_schema=False)
-    def readyz() -> dict[str, str]:
-        # DB reachability and alembic head check arrive with P1-T03.
-        return {"status": "ok"}
+    def readyz() -> JSONResponse:
+        # EP-OPS-02: database reachable AND alembic_version equals the shipped head.
+        # Body is only ok/not_ready; causes are logged as events, never returned.
+        if database_ready(engine):
+            return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "not_ready"}, status_code=503)
 
     api_v1 = APIRouter(prefix="/api/v1")
 

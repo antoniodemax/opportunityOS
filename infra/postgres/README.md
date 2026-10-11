@@ -1,4 +1,4 @@
-# Local Postgres bootstrap (P1-T02)
+# Local Postgres bootstrap (P1-T02, grants split out in P1-T03)
 
 LOCAL DEVELOPMENT / CI ONLY. Production and staging roles are created by the owner through the
 bootstrap doc (P1-T29); nothing in this directory is run against a managed database.
@@ -10,7 +10,7 @@ bootstrap doc (P1-T29); nothing in this directory is run against a managed datab
 `postgres` superuser connected to `POSTGRES_DB` (`opportunity`), with `ON_ERROR_STOP=1`.
 To re-run it: `docker compose down -v` (deletes all local data) and bring the stack up again.
 
-`init-roles.sql`:
+`init-roles.sql` (role creation) and `grants.sql` (everything else, idempotent) together:
 - reads the role passwords from the container environment with psql `\getenv`
   (`APP_MIGRATOR_DB_PASSWORD`, `APP_API_DB_PASSWORD`, `APP_WORKER_DB_PASSWORD`) and aborts the
   init if any is unset or empty;
@@ -19,7 +19,7 @@ To re-run it: `docker compose down -v` (deletes all local data) and bring the st
 - creates NOLOGIN owner roles `gate_owner`, `identity_owner`, `audit_owner`, `purge_owner`,
   `admin_owner`, `limiter_owner` (DATABASE_SCHEMA section 2.1); `app_api`/`app_worker` are not
   members of them;
-- makes `app_migrator` the owner of the `opportunity` database;
+- (grants.sql) makes `app_migrator` the owner of the `opportunity` database;
 - `REVOKE TEMPORARY ON DATABASE opportunity FROM PUBLIC` and `FROM app_migrator` (the owner's
   implicit TEMP; as owner it could re-grant itself, so this is hygiene, not a boundary), `REVOKE CREATE ON SCHEMA public FROM PUBLIC`,
   `ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator REVOKE TRUNCATE ON TABLES FROM PUBLIC, app_api, app_worker`;
@@ -28,9 +28,29 @@ To re-run it: `docker compose down -v` (deletes all local data) and bring the st
 - pins `log_parameter_max_length_on_error = 0` per role for `app_api` and `app_worker`
   (`ALTER ROLE ... SET`), because that parameter is user-settable (see below).
 
-Table and function grants are NOT made here; they arrive with migrations (P1-T03 onward,
-`infra/postgres/grants.sql`, `backend/migrations/helpers.py`). Membership of `app_migrator` in
-owner roles (needed to `ALTER FUNCTION ... OWNER TO <owner>`) is a P1-T03 decision.
+Since P1-T03 `init-roles.sql` only CREATES the roles (with passwords). Everything else is in
+`grants.sql`, mounted as `20-grants.sql` so it runs right after: plain, idempotent SQL relative to
+`current_database()` that the owner also runs on the managed host (P1-T29:
+`psql -v ON_ERROR_STOP=1 -d <db> -f grants.sql` as the provider's admin role) and that the test
+harness applies to every scratch database. Table and function grants are NOT in either file; they
+arrive with migrations (`backend/migrations/helpers.py`).
+
+### Decision (P1-T03): app_migrator and the owner roles
+
+`ALTER FUNCTION ... OWNER TO <role>` requires the caller to be able to `SET ROLE <role>` and the
+new owner to hold `CREATE` on the function's schema (verified on 17.11: without membership the
+statement fails with `must be able to SET ROLE "<role>"`). Options were (a) membership, (b) doing
+it as superuser (not available to the migrate step, and not on a managed host), (c) `SET ROLE`
+inside migrations (also needs membership). Chosen: (a) with the narrowest PostgreSQL 16+ options,
+`GRANT <six owner roles> TO app_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`:
+- SET lets `harden_definer_function` move ownership and `as_owner` replace an owner's function;
+- INHERIT FALSE: app_migrator gains none of the owner roles' privileges or RLS policies implicitly;
+- ADMIN FALSE: it cannot grant the roles to anyone (`app_api`/`app_worker` stay members of no role).
+The owner role gets `CREATE` on the schema only for the duration of the ownership change, inside
+the migration transaction (`GRANT CREATE ... ; ALTER ... OWNER ...; REVOKE CREATE ...`).
+Residual: app_migrator (an owner-only credential that already owns every table) can act as any
+owner role; this adds no capability to the runtime roles. Catalog tests assert the exact options
+(`tests/migrations/test_bootstrap_catalog.py`).
 
 The passwords in `.env.example` (`localdev`) are documented, non-secret local placeholders.
 
