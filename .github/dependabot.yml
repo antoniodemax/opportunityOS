@@ -1,0 +1,27 @@
+# Dependabot (P1-T04): weekly version updates. Free for public repositories; no secrets.
+# The plan names "pip"; the backend is locked with uv (backend/uv.lock), which only the
+# `uv` ecosystem updates, so `uv` is used for /backend.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly

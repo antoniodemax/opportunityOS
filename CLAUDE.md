@@ -24,7 +24,10 @@ Understand -> spec/acceptance criteria -> research -> plan -> independent review
 Note: project-local agents are not registered in an already-running session; delegate via general-purpose agents told to read the role file, or restart Claude Code to register them (see `docs/decisions/0001-tooling-and-skills.md`).
 
 ## Commands
-Frontend: `npm run dev` · `npm run build` · `npm run lint`. Backend and compose commands: add when created.
+Frontend: `npm run dev` · `npm run build` · `npm run lint` · `npm run typecheck` · `npm test -- --run` · `npm run size` · `npm run test:e2e` (placeholder, exits 1 NOT RUN until D-002).
+Backend (`cd backend`): `uv sync --frozen` · `uv run ruff check . && uv run ruff format --check .` · `uv run mypy` · `uv run pytest -q --cov=app --cov-fail-under=80`; DB tests: `docker compose up -d --wait db` then `REQUIRE_DB_TESTS=1 TEST_ADMIN_URL=postgresql+psycopg://postgres:localdev@127.0.0.1:55432/postgres uv run --env-file ../.env pytest -q` (details: `backend/README.md`).
+Compose: `scripts/dev-up.sh` (dev) · CI form `docker compose -f compose.yaml -f compose.ci.yaml up -d --wait --build` · always finish with `docker compose down -v`.
+CI (`.github/workflows/ci.yml`, `security.yml`; local verify, nothing pushed without B-02): `docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color` · `docker run --rm -v "$PWD:/path:ro" zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f detect --source /path --config /path/.gitleaks.toml --gitleaks-ignore-path /path/.gitleaksignore --redact --no-banner --log-opts=--all` · `cd backend && uv export --frozen --no-hashes --no-emit-project -o /tmp/req.txt && uv run pip-audit --no-deps --disable-pip -r /tmp/req.txt` · `npm audit --audit-level=high`.
 
 ## Agent skills
 

@@ -1,0 +1,313 @@
+# CI v1 (P1-T04; TEST_STRATEGY section 15; NFR-QA-1, NFR-SEC-7, NFR-SEC-8, NFR-QA-4, NFR-REL-4).
+#
+# Rules for this file:
+# - Third-party actions are pinned to full commit SHAs (tag in the trailing comment).
+# - Container images are pinned to exact tag + digest; never `latest`.
+# - Default token permission is `contents: read`; no job needs or receives a secret.
+# - A job whose tool is an approved-pending placeholder (D-002) or has no configuration yet
+#   reports BLOCKED: it runs the real command, fails visibly with a BLOCKED annotation, and is
+#   non-fatal ONLY while the placeholder exists (`exceptions` job). It is never silently green,
+#   and it becomes required automatically when the placeholder is replaced.
+# - A Docker Hub rate-limited pull is BLOCKED, not FAIL (re-run; do not remove the job).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Never let uv rewrite uv.lock in CI (lockfile drift is checked explicitly with `uv lock --check`).
+  UV_FROZEN: "1"
+  UV_VERSION: "0.12.3"   # same uv as backend/Dockerfile
+  NODE_VERSION: "22.22.2" # same Node as the compose `web` image
+
+jobs:
+  exceptions:
+    name: detect BLOCKED placeholders
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      e2e_blocked: ${{ steps.detect.outputs.e2e_blocked }}
+      imports_blocked: ${{ steps.detect.outputs.imports_blocked }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: detect
+        name: Detect placeholder scripts and missing tool configuration
+        run: |
+          # test:e2e is the P1-T03A placeholder (scripts/not-run.mjs) until D-002 approves Playwright.
+          if jq -er '.scripts["test:e2e"]' package.json | grep -q 'not-run.mjs'; then
+            echo "e2e_blocked=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e_blocked=false" >> "$GITHUB_OUTPUT"
+          fi
+          # import-linter has no contracts until the first one lands (P1-T07 acceptance 6).
+          if grep -q '^\[tool\.importlinter\]' backend/pyproject.toml \
+             || [ -f backend/.importlinter ] \
+             || { [ -f backend/setup.cfg ] && grep -q '^\[importlinter\]' backend/setup.cfg; }; then
+            echo "imports_blocked=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "imports_blocked=true" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  backend:
+    name: backend (ruff, mypy, pytest + Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Test-harness superuser URL for the compose `db` service (local-only placeholder password
+      # from .env.example, not a secret; never passed to the api/worker).
+      TEST_ADMIN_URL: postgresql+psycopg://postgres:localdev@127.0.0.1:55432/postgres
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Lockfile is up to date with pyproject.toml
+        run: env -u UV_FROZEN uv lock --check
+      - name: uv sync --frozen
+        run: uv sync --frozen
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format --check
+        run: uv run ruff format --check .
+      - name: mypy (strict; app and migrations per pyproject)
+        run: uv run mypy
+      - name: Start Postgres (compose db service, roles + grants bootstrap)
+        working-directory: .
+        # The plan's `services: postgres` form cannot mount infra/postgres/*.sql or pass the
+        # hardened logging flags, so the SAME pinned image runs through compose.yaml instead.
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait db
+      - name: pytest (DB tests required, coverage >= 80%)
+        env:
+          REQUIRE_DB_TESTS: "1"
+        run: uv run --env-file ../.env pytest -q -ra --cov=app --cov-fail-under=80
+      - name: Compose state on failure
+        if: failure()
+        working-directory: .
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color db
+      - name: Tear down
+        if: always()
+        working-directory: .
+        run: docker compose down -v
+
+  import-boundary:
+    name: import-boundary (lint-imports)
+    needs: exceptions
+    # Non-fatal ONLY while no import-linter contract exists; required as soon as one does.
+    continue-on-error: ${{ needs.exceptions.outputs.imports_blocked == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - name: lint-imports
+        env:
+          IMPORTS_BLOCKED: ${{ needs.exceptions.outputs.imports_blocked }}
+        run: |
+          rc=0
+          uv run lint-imports || rc=$?
+          if [ "$rc" -ne 0 ] && [ "$IMPORTS_BLOCKED" = "true" ]; then
+            msg="BLOCKED: no import-linter contract configured yet (first contract: P1-T07 acceptance 6). lint-imports NOT RUN as a gate."
+            echo "::error title=BLOCKED (import-boundary)::$msg"
+            echo "### import-boundary: BLOCKED" >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
+  migrations:
+    name: migrations (M-empty, M-down, M-drift, M-prev)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Test-harness superuser URL for the compose `db` service (local-only placeholder password
+      # from .env.example, not a secret; never passed to the api/worker).
+      TEST_ADMIN_URL: postgresql+psycopg://postgres:localdev@127.0.0.1:55432/postgres
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # release tags for the previous-release path
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - name: Start Postgres (compose db service)
+        working-directory: .
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait db
+      - name: Alembic CLI round trip and drift check (as app_migrator)
+        env:
+          MIGRATOR_DATABASE_URL: postgresql+psycopg://app_migrator:localdev@127.0.0.1:55432/opportunity
+        run: |
+          uv run alembic upgrade head
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+          uv run alembic check
+      - name: Migration tests (M-empty, M-down, M-drift, M-prev harness, catalog)
+        env:
+          REQUIRE_DB_TESTS: "1"
+        run: uv run --env-file ../.env pytest tests/migrations -q -ra
+      - name: Previous-release path status
+        run: |
+          if [ -z "$(git tag --list 'v*')" ]; then
+            msg="NOT RUN: M-prev has no previous release (no v* tag); the harness test reports the skip reason."
+            echo "::warning title=NOT RUN (M-prev)::$msg"
+            echo "### migrations: M-prev NOT RUN" >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Compose state on failure
+        if: failure()
+        working-directory: .
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color db
+      - name: Tear down
+        if: always()
+        working-directory: .
+        run: docker compose down -v
+
+  frontend:
+    name: frontend (lint, typecheck, test, build, size)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test -- --run
+      - run: npm run build
+      - run: npm run size
+
+  e2e:
+    name: e2e (Playwright)
+    needs: exceptions
+    # Non-fatal ONLY while test:e2e is the D-002 placeholder; required once Playwright lands.
+    continue-on-error: ${{ needs.exceptions.outputs.e2e_blocked == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: npm run test:e2e
+        env:
+          E2E_BLOCKED: ${{ needs.exceptions.outputs.e2e_blocked }}
+        run: |
+          rc=0
+          npm run test:e2e || rc=$?
+          if [ "$rc" -ne 0 ] && [ "$E2E_BLOCKED" = "true" ]; then
+            msg="BLOCKED-ON-OWNER: Playwright not approved/installed (DECISIONS.md D-002); test:e2e is the NOT RUN placeholder."
+            echo "::error title=BLOCKED (e2e)::$msg"
+            echo "### e2e: BLOCKED" >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
+  compose-smoke:
+    name: compose-smoke (image-baked api, health, down -v)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_FILE: compose.yaml:compose.ci.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bring up the stack (proven T02/T03 form)
+        run: |
+          cp .env.example .env
+          docker compose -f compose.yaml -f compose.ci.yaml up -d --wait --build
+      - name: api runs the image's code (no bind mount, no --reload)
+        run: |
+          cid="$(docker compose ps -q api)"
+          mounts="$(docker inspect --format '{{len .Mounts}}' "$cid")"
+          cmd="$(docker inspect --format '{{json .Config.Cmd}}' "$cid")"
+          echo "api mounts=$mounts cmd=$cmd"
+          test "$mounts" = "0"
+          case "$cmd" in *--reload*) echo "::error::api runs with --reload"; exit 1;; esac
+      - name: Health, readiness, meta/features
+        run: |
+          curl -fsS http://127.0.0.1:8000/healthz; echo
+          curl -fsS http://127.0.0.1:8000/readyz; echo
+          curl -fsS http://127.0.0.1:8000/api/v1/meta/features; echo
+          curl -fsS http://127.0.0.1:5173/api/v1/meta/features; echo
+          curl -fsS -o /dev/null http://127.0.0.1:5173/
+      - name: Compose state on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  actionlint:
+    name: actionlint (pinned)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint 1.7.12
+        run: >-
+          docker run --rm -v "$PWD:/repo" --workdir /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -color
+
+  security:
+    name: security
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security.yml

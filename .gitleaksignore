@@ -1,0 +1,12 @@
+# Reviewed gitleaks false positives (P1-T04, 2026-10-11). One commit-scoped fingerprint per
+# finding (<commit>:<file>:<rule>:<line>), so nothing else in these files or commits is ignored.
+# Every entry needs a reason. Do not add entries to silence a real secret: rotate it instead.
+#
+# Test fixture markers for log redaction (not credentials):
+25ea5fc6d85a7dcbcfdce6c4a3898f323f946afe:backend/tests/unit/platform/test_logging.py:generic-api-key:16
+# Settings test inputs that must be REJECTED as placeholder-like secrets (not credentials):
+25ea5fc6d85a7dcbcfdce6c4a3898f323f946afe:backend/tests/unit/platform/test_settings.py:generic-api-key:115
+25ea5fc6d85a7dcbcfdce6c4a3898f323f946afe:backend/tests/unit/platform/test_settings.py:generic-api-key:116
+# sha256 digest of public Jobicy terms text (integrity hash of a public document, not a key):
+25ea5fc6d85a7dcbcfdce6c4a3898f323f946afe:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:7
+25ea5fc6d85a7dcbcfdce6c4a3898f323f946afe:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:68

@@ -1,0 +1,60 @@
+# Security static checks (P1-T04; TEST_STRATEGY 12.9 and section 15 `security-static`).
+# Runs on every PR (called from ci.yml) and nightly (fresh advisories, full-history scan).
+# No secrets are used; the token is read-only. Accepted advisories must be listed with owner,
+# reason and expiry in docs/DECISIONS.md; they are never silently ignored here.
+name: security
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *" # nightly, 03:17 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: secret-scan (gitleaks, full history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # full history
+      - name: gitleaks v8.30.1 (pinned image digest)
+        # Config: default rules + .env.example placeholder allowlist (.gitleaks.toml);
+        # reviewed false positives pinned by fingerprint in .gitleaksignore.
+        run: >-
+          docker run --rm -v "$PWD:/path:ro"
+          zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          detect --source /path --config /path/.gitleaks.toml
+          --gitleaks-ignore-path /path/.gitleaksignore
+          --redact --no-banner --log-opts=--all
+
+  dep-audit:
+    name: dep-audit (pip-audit on uv.lock, npm audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_FROZEN: "1" # uv must never rewrite uv.lock here
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.12.3"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.22.2"
+      - name: pip-audit on the locked set (no project build, no resolver)
+        run: >-
+          cd backend
+          && uv export --frozen --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+          && uv run pip-audit --no-deps --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+      - name: npm audit (high and critical fail)
+        run: npm audit --audit-level=high

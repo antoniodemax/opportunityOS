@@ -1,0 +1,25 @@
+# gitleaks configuration (P1-T04). Used by the pinned gitleaks container in
+# .github/workflows/security.yml and by the local verify command in docs/PROGRESS.md.
+#
+# Default ruleset plus ONE allowlist: the documented local-only placeholder values in
+# .env.example. Both conditions must hold (path AND value), so a real-looking secret added to
+# .env.example, or these placeholder strings anywhere else, is still reported.
+#
+# Reviewed false positives in history are NOT allowlisted here; they are pinned one by one, by
+# commit-scoped fingerprint, in .gitleaksignore (see the reasons there). Never add a path-wide
+# or rule-wide exception to make the scan green.
+
+title = "opportunity-os gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Documented local-only placeholders in .env.example (not secrets)"
+condition = "AND"
+paths = ['''^\.env\.example$''']
+regexTarget = "match"
+regexes = [
+  '''change-me-dev-only-placeholder-not-a-secret''',
+  '''localdev''',
+]
