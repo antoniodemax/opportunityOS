@@ -15,8 +15,16 @@ Rules this module enforces for the API and the worker:
   ``LISTEN`` registrations, ``WITH HOLD`` cursors (which could keep rows read under another
   user's RLS context), SQL ``PREPARE``d statements, sequence ``currval`` state and temp
   objects are dropped. ``RESET ALL`` alone resets only the parameters and was replaced after
-  the RG1 review (M1). psycopg 3 clears its own prepared-statement cache when it sees the
-  ``DISCARD ALL`` command status, so its auto-prepared statements are re-prepared safely.
+  the RG1 review (M1).
+- psycopg auto-prepare is OFF (``prepare_threshold=None``; P1-T06 finding). With it on, the
+  reset left psycopg's statement cache naming statements ``DISCARD ALL`` had dropped: psycopg's
+  ``rollback()`` is a no-op on an idle (committed) connection, and it clears its cache on a
+  ``DISCARD ALL`` status only the first time it sees that query text on a connection. The next
+  checkout then failed with 26000 and the reset itself failed once ``DISCARD ALL`` was
+  auto-prepared. Without named prepared statements there is no client cache to go stale, and
+  the same setting is required behind a transaction-mode pooler (B-05). Values are still sent
+  as bound parameters of unnamed extended-protocol statements (server-side binding), so they
+  never appear in query text (DATABASE_SCHEMA 2.5).
 """
 
 from __future__ import annotations
@@ -88,7 +96,8 @@ def create_db_engine(
         pool_timeout=POOL_TIMEOUT_S,
         pool_pre_ping=True,
         pool_reset_on_return=None,  # replaced by _reset_on_return (rollback + DISCARD ALL)
-        connect_args={"connect_timeout": CONNECT_TIMEOUT_S},
+        # prepare_threshold=None: no auto-prepared statements (see the module docstring).
+        connect_args={"connect_timeout": CONNECT_TIMEOUT_S, "prepare_threshold": None},
         hide_parameters=True,  # bound values never appear in exception text or logs
     )
     event.listen(engine, "reset", _reset_on_return)

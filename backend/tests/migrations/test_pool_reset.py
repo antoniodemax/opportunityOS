@@ -181,22 +181,45 @@ def test_negative_control_session_state_survives_without_reset(
 
 
 @pytest.mark.sec("SEC-DB-27")
-def test_psycopg_prepared_statements_still_work_after_reset(app_engine: Engine) -> None:
-    """Regression guard: auto-prepared statements keep working across resets (no 26000).
-
-    DISCARD ALL drops the server-side statements; psycopg 3 clears its cache on the ROLLBACK
-    and DISCARD ALL command statuses (psycopg/_preparing.py), so it re-prepares. A mutation that
-    hid the DISCARD from psycopg still passed here because the preceding ROLLBACK already
-    clears the cache (recorded in PROGRESS T03 evidence).
-    """
+def test_no_auto_prepared_statements_on_runtime_connections(app_engine: Engine) -> None:
+    """Regression guard (policy since P1-T06): the runtime engine never auto-prepares, so the
+    DISCARD ALL reset cannot leave psycopg's statement cache stale (see
+    test_repeated_statements_work_across_committed_checkouts) and a transaction-mode pooler
+    sees no named statements. Replaces the T03 guard that asserted the opposite: that guard
+    only exercised the rolled-back path, where psycopg's rollback() clears its cache."""
     for _ in range(3):
         with app_engine.connect() as conn:
-            for _ in range(8):  # beyond psycopg's prepare_threshold (5): auto-prepared
+            for _ in range(8):  # beyond psycopg's default prepare_threshold (5)
                 assert conn.execute(text("SELECT CAST(:x AS int) + 1"), {"x": 1}).scalar_one() == 2
             auto_prepared = conn.exec_driver_sql(
                 "SELECT count(*) FROM pg_prepared_statements WHERE NOT from_sql"
             ).scalar_one()
-            assert auto_prepared >= 1  # the reset really had server-side statements to drop
+            assert auto_prepared == 0
+
+
+@pytest.mark.sec("SEC-DB-27")
+def test_repeated_statements_work_across_committed_checkouts(app_engine: Engine) -> None:
+    """P1-T06 finding: on the COMMIT path the connection is idle at check-in, so psycopg's
+    rollback() returns early without clearing its prepared-statement cache, and DISCARD ALL
+    clears that cache only the first time psycopg sees the query text on a connection. The
+    cache then names statements the server has dropped: 26000 on the next checkout, and the
+    reset itself fails once DISCARD ALL is auto-prepared (connection invalidated).
+    Trigger: a reset with nothing prepared (DISCARD ALL stays in psycopg's counts), then a
+    checkout that auto-prepares; also 6+ light checkouts (DISCARD ALL itself is prepared)."""
+    factory = session_factory(app_engine)
+    pids = set()
+    for checkout in range(12):
+        repeats = 8 if checkout in (1, 2, 3, 10, 11) else 1  # light and heavy checkouts
+        with transaction(factory) as session:  # commits: idle at check-in
+            pids.add(session.execute(text("SELECT pg_backend_pid()")).scalar_one())
+            for _ in range(repeats):  # 8 > psycopg's default prepare_threshold (5)
+                assert (
+                    session.execute(
+                        text("SELECT CAST(:x AS int) + 1"), {"x": checkout}
+                    ).scalar_one()
+                    == checkout + 1
+                )
+    assert len(pids) == 1  # one backend throughout: the reset never invalidated it
 
 
 @pytest.mark.sec("SEC-DB-27")

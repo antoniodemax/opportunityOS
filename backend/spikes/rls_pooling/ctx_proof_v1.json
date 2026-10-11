@@ -1,0 +1,152 @@
+{
+  "version": "oos-ctx-v1",
+  "status": "SPIKE (P1-T06); P1-T10 moves this file to backend/tests/vectors/ctx_proof_v1.json unchanged",
+  "vectors": [
+    {
+      "name": "presession_absent_session",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "auth_lookup_user",
+      "user_id": null,
+      "session_id": null,
+      "reauth_at_us": null,
+      "subject": [
+        "user@example.test"
+      ],
+      "exp": 1760000000,
+      "message_hex": "6f6f732d6374782d7631000000013100000010617574685f6c6f6f6b75705f75736572000000000000000000000000000000150000001175736572406578616d706c652e746573740000000a31373630303030303030",
+      "mac_hex": "45fd991a5eaaae68d648d44c399566eec05f056c6475233bc117202cd7cd1100"
+    },
+    {
+      "name": "session_null_reauth_empty_subject",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "session_touch",
+      "user_id": "3f2a9c1e-7b4d-4e8a-9f10-2c3d4e5f6a7b",
+      "session_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+      "reauth_at_us": null,
+      "subject": [],
+      "exp": 1760000060,
+      "message_hex": "6f6f732d6374782d763100000001310000000d73657373696f6e5f746f7563680000002433663261396331652d376234642d346538612d396631302d3263336434653566366137620000002461316232633364342d653566362d346137622d386339642d30653166326133623463356400000000000000000000000a31373630303030303630",
+      "mac_hex": "2666c28d30c97649522f0d9ae747edd67df357d4852d3cb753a64e97408b493b"
+    },
+    {
+      "name": "reauth_present",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "session_revoke_all",
+      "user_id": "3f2a9c1e-7b4d-4e8a-9f10-2c3d4e5f6a7b",
+      "session_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+      "reauth_at_us": 1760000000123456,
+      "subject": [],
+      "exp": 1760000060,
+      "message_hex": "6f6f732d6374782d763100000001310000001273657373696f6e5f7265766f6b655f616c6c0000002433663261396331652d376234642d346538612d396631302d3263336434653566366137620000002461316232633364342d653566362d346137622d386339642d3065316632613362346335640000001031373630303030303030313233343536000000000000000a31373630303030303630",
+      "mac_hex": "7b6b69eb35c2fd43451e26cc7ac49acbdd5fc8e6d417fa01a9ec01248001a8eb"
+    },
+    {
+      "name": "multi_component_subject_with_00_pipe_dash",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "token_issue",
+      "user_id": null,
+      "session_id": null,
+      "reauth_at_us": null,
+      "subject": [
+        "reset_password",
+        "a|b-c@example.test",
+        "00ff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d"
+      ],
+      "exp": 1760000000,
+      "message_hex": "6f6f732d6374782d763100000001310000000b746f6b656e5f69737375650000000000000000000000000000006c0000000e72657365745f70617373776f726400000012617c622d63406578616d706c652e7465737400000040303066663030303130323033303430353036303730383039306130623063306430653066313031313132313331343135313631373138313931613162316331640000000a31373630303030303030",
+      "mac_hex": "6d416d43d787ea7243bfaf6926827d51cdbc85dc1efde5f6dc5fdd98f29e4493"
+    },
+    {
+      "name": "non_ascii_email",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "auth_lookup_user",
+      "user_id": null,
+      "session_id": null,
+      "reauth_at_us": null,
+      "subject": [
+        "zoë@exämple.test"
+      ],
+      "exp": 1760000000,
+      "message_hex": "6f6f732d6374782d7631000000013100000010617574685f6c6f6f6b75705f7573657200000000000000000000000000000016000000127a6fc3ab406578c3a46d706c652e746573740000000a31373630303030303030",
+      "mac_hex": "d475bb9ecbc7a65412f1edf3b7f610c5ec66147158e09be843c5d46bafb41d18"
+    },
+    {
+      "name": "boundary_op_ab_user_c",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "ab",
+      "user_id": "c",
+      "session_id": null,
+      "reauth_at_us": null,
+      "subject": [],
+      "exp": 1760000000,
+      "message_hex": "6f6f732d6374782d7631000000013100000002616200000001630000000000000000000000000000000a31373630303030303030",
+      "mac_hex": "39f8c518ea8a6f974b15031589698a0dcb0fbb318743e7b9f48e9c36bfd7b922"
+    },
+    {
+      "name": "boundary_op_a_user_bc",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "a",
+      "user_id": "bc",
+      "session_id": null,
+      "reauth_at_us": null,
+      "subject": [],
+      "exp": 1760000000,
+      "message_hex": "6f6f732d6374782d7631000000013100000001610000000262630000000000000000000000000000000a31373630303030303030",
+      "mac_hex": "d54391953623ac1907547adad2809948330d4f953efe555373801ea99be7725e"
+    },
+    {
+      "name": "boundary_subject_ab_c",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "token_issue",
+      "user_id": null,
+      "session_id": null,
+      "reauth_at_us": null,
+      "subject": [
+        "ab",
+        "c"
+      ],
+      "exp": 1760000000,
+      "message_hex": "6f6f732d6374782d763100000001310000000b746f6b656e5f69737375650000000000000000000000000000000b00000002616200000001630000000a31373630303030303030",
+      "mac_hex": "756cd92258866597de2db3635cd655c287763e1f2a829a621221c8e816f3aa43"
+    },
+    {
+      "name": "boundary_subject_a_bc",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": 1,
+      "op": "token_issue",
+      "user_id": null,
+      "session_id": null,
+      "reauth_at_us": null,
+      "subject": [
+        "a",
+        "bc"
+      ],
+      "exp": 1760000000,
+      "message_hex": "6f6f732d6374782d763100000001310000000b746f6b656e5f69737375650000000000000000000000000000000b00000001610000000262630000000a31373630303030303030",
+      "mac_hex": "7f447fe1dcfac2b49c1d70bdb20cadec97450a7ca417a45defb28040fd386763"
+    },
+    {
+      "name": "second_key_id",
+      "key_hex": "fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0",
+      "key_id": 2,
+      "op": "session_revoke",
+      "user_id": "3f2a9c1e-7b4d-4e8a-9f10-2c3d4e5f6a7b",
+      "session_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+      "reauth_at_us": 1760000000000001,
+      "subject": [
+        "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+      ],
+      "exp": 1760000060,
+      "message_hex": "6f6f732d6374782d763100000001320000000e73657373696f6e5f7265766f6b650000002433663261396331652d376234642d346538612d396631302d3263336434653566366137620000002461316232633364342d653566362d346137622d386339642d3065316632613362346335640000001031373630303030303030303030303031000000280000002461316232633364342d653566362d346137622d386339642d3065316632613362346335640000000a31373630303030303630",
+      "mac_hex": "bfde50e9c8af360f7762f9f61c2065054d10af2b1572d77fce8c9f319c5aed68"
+    }
+  ]
+}

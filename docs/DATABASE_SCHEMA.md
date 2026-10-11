@@ -27,7 +27,7 @@ This section and 2.4 are the single source of truth for roles, grants and define
 Login roles
 | Role | Used by | Privileges |
 |---|---|---|
-| `app_migrator` | `migrate` release step and the owner's admin CLI session only | owns all objects; DDL; bypasses RLS as owner. Its credential exists only in the release step and on the owner's machine, never in the API or worker runtime environment (D10) |
+| `app_migrator` | `migrate` release step and the owner's admin CLI session only | owns all objects; DDL. FORCE ROW LEVEL SECURITY binds it too (verified in spike M1.1, P1-T06): the owner CLI and data migrations must set `app.user_id` per user (or use an owner-role definer) to touch user-owned rows. Its credential exists only in the release step and on the owner's machine, never in the API or worker runtime environment (D10) |
 | `app_api` | API process | exactly the grants in the privilege matrix below. No DDL, not an owner, cannot `SET ROLE` to any owner role. `EXECUTE` only on the definer functions listed for it in 2.4 |
 | `app_worker` | worker process | exactly the grants in the privilege matrix below; `EXECUTE` only on `audit_append`, `delete_user`, `purge_expired_auth`, `rate_limit_purge`, `email_recipient_lookup`, `retention_purge`, `deletion_sla_status` (2.4); no gate function, no K_gate (2.5) |
 
