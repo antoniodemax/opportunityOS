@@ -28,9 +28,22 @@ export interface SafeListItem {
 export const SAFE_LIMITS = {
   maxDepth: 8,
   maxNodes: 5_000,
+  /** Per text node. */
   maxTextLength: 20_000,
+  /** Across the whole tree: bounds render cost of a hostile description (review L3). */
+  maxTotalText: 200_000,
   maxHrefLength: 2_048,
 } as const
+
+/** Cut to at most `max` UTF-16 units without splitting a surrogate pair. */
+export function cutAtCodePoint(text: string, max: number): string {
+  if (text.length <= max) return text
+  if (max <= 0) return ''
+  let end = max
+  const last = text.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1 // high surrogate: its pair would be cut off
+  return text.slice(0, end)
+}
 
 /**
  * Link scheme allowlist applied at render time. Only absolute https/http URLs without
@@ -64,17 +77,21 @@ export const UNTRUSTED_LINK_TARGET = '_blank'
 
 interface Budget {
   nodes: number
+  text: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function cleanText(value: unknown): string | null {
+function cleanText(value: unknown, budget: Budget): string | null {
   if (typeof value !== 'string') return null
   // Drop bidi override/isolate controls (RK-9 mitigation for misleading text).
-  const text = value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
-  return text.length > SAFE_LIMITS.maxTextLength ? text.slice(0, SAFE_LIMITS.maxTextLength) : text
+  const stripped = value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
+  const remaining = SAFE_LIMITS.maxTotalText - budget.text
+  const text = cutAtCodePoint(stripped, Math.min(SAFE_LIMITS.maxTextLength, remaining))
+  budget.text += text.length
+  return text
 }
 
 function take(budget: Budget): boolean {
@@ -82,32 +99,35 @@ function take(budget: Budget): boolean {
   return budget.nodes <= SAFE_LIMITS.maxNodes
 }
 
-function normalizeInlines(value: unknown, depth: number, budget: Budget): SafeInline[] {
+// `inLink`: true while normalizing a link's children. A nested link is flattened to its
+// content (review L2): <a> inside <a> is invalid HTML and lets one link disguise another.
+function normalizeInlines(value: unknown, depth: number, budget: Budget, inLink = false): SafeInline[] {
   if (!Array.isArray(value) || depth > SAFE_LIMITS.maxDepth) return []
   const out: SafeInline[] = []
   for (const node of value) {
-    const inline = normalizeInline(node, depth, budget)
+    const inline = normalizeInline(node, depth, budget, inLink)
     if (inline !== null) out.push(...inline)
   }
   return out
 }
 
-function normalizeInline(node: unknown, depth: number, budget: Budget): SafeInline[] | null {
+function normalizeInline(node: unknown, depth: number, budget: Budget, inLink: boolean): SafeInline[] | null {
   if (!isRecord(node) || !take(budget)) return null
   switch (node.type) {
     case 'text': {
-      const text = cleanText(node.text)
+      const text = cleanText(node.text, budget)
       return text === null || text === '' ? null : [{ type: 'text', text }]
     }
     case 'line_break':
       return [{ type: 'line_break' }]
     case 'strong':
     case 'emphasis': {
-      const children = normalizeInlines(node.children, depth + 1, budget)
+      const children = normalizeInlines(node.children, depth + 1, budget, inLink)
       return children.length === 0 ? null : [{ type: node.type, children }]
     }
     case 'link': {
-      const children = normalizeInlines(node.children, depth + 1, budget)
+      const children = normalizeInlines(node.children, depth + 1, budget, true)
+      if (inLink) return children.length === 0 ? null : children
       const href = typeof node.href === 'string' ? safeHref(node.href) : null
       // A link with a rejected URL keeps its words but loses the link (no silent drop of text).
       if (href === null) return children.length === 0 ? null : children
@@ -115,7 +135,9 @@ function normalizeInline(node: unknown, depth: number, budget: Budget): SafeInli
     }
     default:
       // Unknown inline node: keep any text it carries, never its type.
-      return typeof node.text === 'string' ? normalizeInline({ type: 'text', text: node.text }, depth, budget) : null
+      return typeof node.text === 'string'
+        ? normalizeInline({ type: 'text', text: node.text }, depth, budget, inLink)
+        : null
   }
 }
 
@@ -151,7 +173,7 @@ function normalizeBlock(node: unknown, budget: Budget): SafeBlock | null {
 export function normalizeSafeTree(value: unknown): SafeBlock[] {
   const blocks = isRecord(value) && Array.isArray(value.blocks) ? value.blocks : value
   if (!Array.isArray(blocks)) return []
-  const budget: Budget = { nodes: 0 }
+  const budget: Budget = { nodes: 0, text: 0 }
   const out: SafeBlock[] = []
   for (const node of blocks) {
     const block = normalizeBlock(node, budget)

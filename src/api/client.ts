@@ -27,23 +27,37 @@ export function isUnsafeMethod(method: HttpMethod): boolean {
   return UNSAFE_METHODS.has(method)
 }
 
-export interface RequestOptions<T> {
+interface BaseRequestOptions {
   readonly body?: unknown
   readonly signal?: AbortSignal
-  /** Validates the JSON body of a 2xx response. Omit only for endpoints that return 204. */
-  readonly decode?: Decoder<T>
   readonly headers?: Readonly<Record<string, string>>
 }
+
+/** Options for an endpoint with a JSON body: a decoder is mandatory (responses are untrusted). */
+export interface RequestOptions<T> extends BaseRequestOptions {
+  readonly decode: Decoder<T>
+}
+
+/** Options for an endpoint that answers 204 No Content: no decoder, resolves to void. */
+export type NoContentOptions = BaseRequestOptions & { readonly decode?: never }
 
 export interface ApiClientOptions {
   readonly fetch?: typeof fetch
   readonly baseUrl?: string
   /** Called once per response whose 401 code means the session is gone (API_SPEC 1.2). */
   readonly onSessionLost?: (error: ApiError) => void
+  /**
+   * Where a throwing session-lost listener's error goes. Default: rethrown asynchronously
+   * (setTimeout), so it reaches the global error handler without breaking the request flow.
+   */
+  readonly reportError?: (error: unknown) => void
 }
 
 export interface ApiClient {
-  request<T>(method: HttpMethod, path: string, options?: RequestOptions<T>): Promise<T>
+  /** JSON endpoint: the decoder is required by the type. */
+  request<T>(method: HttpMethod, path: string, options: RequestOptions<T>): Promise<T>
+  /** 204 endpoint: any other 2xx status is rejected as BAD_RESPONSE. */
+  request(method: HttpMethod, path: string, options?: NoContentOptions): Promise<void>
   get<T>(path: string, decode: Decoder<T>, signal?: AbortSignal): Promise<T>
   /** Store the token returned by POST /auth/login or GET /auth/session (memory only). */
   setCsrfToken(token: string | null): void
@@ -52,15 +66,37 @@ export interface ApiClient {
   onSessionLost(listener: (error: ApiError) => void): () => void
 }
 
-// Paths are fixed strings from this codebase, but guard anyway: an absolute or
-// protocol-relative URL would send the session cookie's sibling headers elsewhere.
+// Paths come from this codebase (with parameters encoded by apiPath), but guard anyway: an
+// absolute or protocol-relative URL, a dot segment or an encoded dot would let a crafted
+// parameter reach a different endpoint than the one the caller named.
 export function assertRelativePath(path: string): void {
-  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\s]/.test(path)) {
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) {
     throw new TypeError(`API path must be a relative path starting with "/": ${JSON.stringify(path)}`)
   }
-  if (path.split(/[/?#]/).some((segment) => segment === '..')) {
-    throw new TypeError('API path must not contain ".." segments')
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0020\u007f-\u009f]/.test(path)) {
+    throw new TypeError('API path must not contain whitespace or control characters')
   }
+  if (/%2e/i.test(path)) {
+    throw new TypeError('API path must not contain encoded dots')
+  }
+  const pathname = path.split(/[?#]/, 1)[0] ?? ''
+  if (pathname.split('/').some((segment) => segment === '..' || segment === '.')) {
+    throw new TypeError('API path must not contain dot segments')
+  }
+}
+
+/**
+ * Build an API path with every interpolated parameter passed through encodeURIComponent:
+ * apiPath`/jobs/${id}/state`. A parameter can never add a segment, query or fragment.
+ */
+export function apiPath(strings: TemplateStringsArray, ...params: ReadonlyArray<string | number>): string {
+  let out = strings[0] ?? ''
+  params.forEach((param, i) => {
+    out += encodeURIComponent(String(param)) + (strings[i + 1] ?? '')
+  })
+  assertRelativePath(out)
+  return out
 }
 
 const CSRF_TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{16,512}$/
@@ -69,14 +105,21 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   const baseUrl = options.baseUrl ?? API_BASE
   let csrfToken: string | null = null
+  const reportError =
+    options.reportError ??
+    ((error: unknown) => {
+      setTimeout(() => {
+        throw error
+      }, 0)
+    })
   const sessionLostListeners = new Set<(error: ApiError) => void>()
   if (options.onSessionLost !== undefined) sessionLostListeners.add(options.onSessionLost)
 
   async function request<T>(
     method: HttpMethod,
     path: string,
-    { body, signal, decode, headers: extraHeaders }: RequestOptions<T> = {},
-  ): Promise<T> {
+    { body, signal, decode, headers: extraHeaders }: BaseRequestOptions & { readonly decode?: Decoder<T> } = {},
+  ): Promise<T | void> {
     assertRelativePath(path)
     const headers = new Headers({ Accept: 'application/json' })
     for (const [name, value] of Object.entries(extraHeaders ?? {})) {
@@ -91,7 +134,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error', // the API never redirects; a redirect is a misconfiguration
-      referrerPolicy: 'no-referrer',
+      // strict-origin, NOT no-referrer: with no-referrer some browsers send `Origin: null` on
+      // unsafe methods, which the API's origin check rejects (403 CSRF_FAILED, API_SPEC 1.3).
+      referrerPolicy: 'strict-origin',
     }
     if (body !== undefined) {
       headers.set('Content-Type', 'application/json')
@@ -116,14 +161,23 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       const error = parseErrorEnvelope(response.status, parsed.ok ? parsed.value : undefined, headerRequestId)
       if (response.status === 401 && SESSION_LOST_CODES.has(error.code)) {
         csrfToken = null
-        for (const listener of sessionLostListeners) listener(error)
+        for (const listener of sessionLostListeners) {
+          try {
+            listener(error)
+          } catch (listenerError) {
+            reportError(listenerError)
+          }
+        }
       }
       throw error
     }
 
-    if (response.status === 204 || decode === undefined) {
-      return undefined as T
+    if (decode === undefined) {
+      if (response.status === 204) return undefined
+      // A body we were not told how to validate is never handed to the caller.
+      throw badResponseError(response.status, headerRequestId, 'unexpected body')
     }
+    if (response.status === 204) throw badResponseError(response.status, headerRequestId, 'missing body')
     const parsed = await readJson(response)
     if (!parsed.ok) throw badResponseError(response.status, headerRequestId, 'not JSON')
     try {
@@ -134,9 +188,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   }
 
   return {
-    request,
-    get: (path, decode, signal) =>
-      request('GET', path, signal === undefined ? { decode } : { decode, signal }),
+    request: request as ApiClient['request'],
+    get: <T,>(path: string, decode: Decoder<T>, signal?: AbortSignal) =>
+      request<T>('GET', path, signal === undefined ? { decode } : { decode, signal }) as Promise<T>,
     setCsrfToken(token) {
       if (token !== null && !CSRF_TOKEN_PATTERN.test(token)) {
         throw new TypeError('Refusing a malformed CSRF token')

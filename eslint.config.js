@@ -34,6 +34,14 @@ export default defineConfig([
           message: 'Raw HTML is banned (FR-SRC-7). Render sanitized node trees with <SafeContent>.',
         },
         {
+          selector: "Property[key.value='dangerouslySetInnerHTML']",
+          message: 'Raw HTML is banned (FR-SRC-7). Render sanitized node trees with <SafeContent>.',
+        },
+        {
+          selector: "JSXAttribute[name.name='srcDoc']",
+          message: 'iframe srcDoc renders raw HTML (FR-SRC-7).',
+        },
+        {
           selector: "JSXAttribute[name.name='style']",
           message: "Inline styles break the strict CSP (style-src 'self'). Use Tailwind classes.",
         },
@@ -44,6 +52,20 @@ export default defineConfig([
         {
           selector: "MemberExpression[property.name='outerHTML']",
           message: 'outerHTML is banned (FR-SRC-7).',
+        },
+        {
+          selector: "MemberExpression[computed=true][property.value=/^(inner|outer)HTML$/]",
+          message: 'innerHTML/outerHTML are banned (FR-SRC-7), including computed access.',
+        },
+        {
+          selector:
+            "CallExpression[callee.property.name=/^(insertAdjacentHTML|write|writeln|createContextualFragment|setHTMLUnsafe|parseFromString)$/]",
+          message: 'HTML-parsing DOM APIs are banned (FR-SRC-7). Render React elements only.',
+        },
+        {
+          selector:
+            "CallExpression[callee.computed=true][callee.property.value=/^(insertAdjacentHTML|write|writeln|createContextualFragment|setHTMLUnsafe|parseFromString)$/]",
+          message: 'HTML-parsing DOM APIs are banned (FR-SRC-7). Render React elements only.',
         },
       ],
       // FR-AUTH-3.1: no tokens (or anything else) in JS-readable persistent storage.
@@ -56,6 +78,10 @@ export default defineConfig([
         'error',
         { object: 'window', property: 'localStorage', message: 'Web storage is banned (FR-AUTH-3.1).' },
         { object: 'window', property: 'sessionStorage', message: 'Web storage is banned (FR-AUTH-3.1).' },
+        { object: 'globalThis', property: 'localStorage', message: 'Web storage is banned (FR-AUTH-3.1).' },
+        { object: 'globalThis', property: 'sessionStorage', message: 'Web storage is banned (FR-AUTH-3.1).' },
+        { object: 'self', property: 'localStorage', message: 'Web storage is banned (FR-AUTH-3.1).' },
+        { object: 'self', property: 'sessionStorage', message: 'Web storage is banned (FR-AUTH-3.1).' },
         { object: 'document', property: 'cookie', message: 'The session cookie is HttpOnly; do not touch document.cookie.' },
       ],
     },

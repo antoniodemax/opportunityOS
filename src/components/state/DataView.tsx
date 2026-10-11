@@ -18,7 +18,8 @@ interface DataViewProps<T> {
 /**
  * The one way a data view renders (FR-UX-2, P1-T13 acceptance 3): loading, empty, stale,
  * error-with-retry and partial-failure all come from the shared components.
- * src/components/state/dataViewUsage.test.ts enforces that feature views go through here.
+ * src/sourceGuards.test.ts (via src/testing/sourceChecks.ts) enforces that feature views go
+ * through here.
  */
 export function DataView<T>({ resource, rules, subject, empty, onRetry, children }: DataViewProps<T>) {
   const view = resolveViewState(resource, rules)

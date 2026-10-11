@@ -3,7 +3,7 @@
 // error-envelope parsing. node:test fallback (D-002); fetch is stubbed, nothing hits a network.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { API_BASE, assertRelativePath, createApiClient, CSRF_HEADER, type HttpMethod } from './client.ts'
+import { API_BASE, apiPath, assertRelativePath, createApiClient, CSRF_HEADER, type HttpMethod } from './client.ts'
 import { ApiError, CLIENT_ERROR_CODES } from './errors.ts'
 
 interface Call {
@@ -62,6 +62,28 @@ describe('request basics', () => {
     assert.equal(header(s.calls[0], 'Accept'), 'application/json')
   })
 
+  test('referrer policy is strict-origin so unsafe methods keep a real Origin (review M1)', async () => {
+    const s = stub(jsonResponse(204, null), jsonResponse(204, null))
+    const client = createApiClient({ fetch: s.fetch })
+    await client.request('POST', '/auth/logout')
+    await client.request('GET', '/x')
+    for (const call of s.calls) assert.equal(call.init.referrerPolicy, 'strict-origin')
+  })
+
+  test('a 2xx body without a decoder is BAD_RESPONSE, never passed through (review L4)', async () => {
+    const s = stub(jsonResponse(200, { status: 'check_your_email' }, { 'X-Request-Id': 'req_nodecoder01' }))
+    const client = createApiClient({ fetch: s.fetch })
+    const error = await rejectsWith(client.request('POST', '/auth/register', { body: {} }))
+    assert.equal(error.code, CLIENT_ERROR_CODES.badResponse)
+    assert.equal(error.requestId, 'req_nodecoder01')
+  })
+
+  test('a decoder on an endpoint that answered 204 is BAD_RESPONSE', async () => {
+    const client = createApiClient({ fetch: stub(jsonResponse(204, null)).fetch })
+    const error = await rejectsWith(client.get('/meta/features', anything))
+    assert.equal(error.code, CLIENT_ERROR_CODES.badResponse)
+  })
+
   test('JSON-encodes bodies with a JSON content type', async () => {
     const s = stub(jsonResponse(204, null))
     const client = createApiClient({ fetch: s.fetch })
@@ -76,11 +98,40 @@ describe('request basics', () => {
     assert.equal(await client.request('POST', '/auth/logout'), undefined)
   })
 
-  test('refuses absolute, protocol-relative and traversal paths before fetching', () => {
-    for (const bad of ['https://evil.example/x', '//evil.example/x', 'meta', '/a/../b', '/a\\b', '/a b']) {
-      assert.throws(() => assertRelativePath(bad), TypeError, bad)
-    }
+  test('refuses absolute, protocol-relative, traversal, encoded-dot and control-character paths', () => {
+    const bad = [
+      'https://evil.example/x',
+      '//evil.example/x',
+      'meta',
+      '/a/../b',
+      '/a/./b',
+      '/a/..',
+      '/a/%2e%2e/b',
+      '/a/%2E%2E/b',
+      '/a/.%2e/b',
+      '/a/%2e',
+      '/a\\b',
+      '/a b',
+      '/a\tb',
+      '/a\nb',
+      '/a\u0000b',
+      '/a\u007fb',
+      '/a\u0085b',
+    ]
+    for (const path of bad) assert.throws(() => assertRelativePath(path), TypeError, JSON.stringify(path))
     assert.doesNotThrow(() => assertRelativePath('/jobs?cursor=abc'))
+    assert.doesNotThrow(() => assertRelativePath('/jobs?q=a.b'))
+  })
+
+  test('apiPath encodes every parameter so it cannot add segments, queries or fragments (review L6)', () => {
+    assert.equal(apiPath`/jobs/${'abc-123'}/state`, '/jobs/abc-123/state')
+    assert.equal(apiPath`/jobs/${'a/b?c#d'}/state`, '/jobs/a%2Fb%3Fc%23d/state')
+    assert.equal(apiPath`/jobs/${42}`, '/jobs/42')
+    // A pre-encoded dot is re-encoded (%25), so the server sees the literal text, not "..".
+    assert.equal(apiPath`/jobs/${'%2e%2e'}/state`, '/jobs/%252e%252e/state')
+    for (const evil of ['..', '.']) {
+      assert.throws(() => apiPath`/jobs/${evil}/state`, TypeError, evil)
+    }
   })
 })
 
@@ -165,6 +216,22 @@ describe('401 handling (API_SPEC 1.2)', () => {
       assert.equal(header(s.calls[1], CSRF_HEADER), null)
     })
   }
+
+  test('a throwing listener is reported asynchronously and does not stop the others (review L5)', async () => {
+    const s = stub(jsonResponse(401, { error: { code: 'SESSION_EXPIRED', message: 'x', request_id: 'req_listener01' } }))
+    const reported: unknown[] = []
+    const ran: string[] = []
+    const client = createApiClient({ fetch: s.fetch, reportError: (e) => reported.push(e) })
+    client.onSessionLost(() => {
+      throw new Error('listener bug')
+    })
+    client.onSessionLost(() => ran.push('second'))
+    const error = await rejectsWith(client.request('POST', '/x'))
+    assert.equal(error.code, 'SESSION_EXPIRED', 'the request still rejects with the API error')
+    assert.deepEqual(ran, ['second'])
+    assert.equal(reported.length, 1)
+    assert.match(String(reported[0]), /listener bug/)
+  })
 
   for (const code of ['REAUTH_REQUIRED', 'INVALID_CREDENTIALS']) {
     test(`${code} keeps the session (no session-lost event)`, async () => {

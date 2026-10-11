@@ -1,6 +1,6 @@
 import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from 'react'
 import { navigate } from './navigation.ts'
-import { isInternalPath } from './routes.ts'
+import { toInternalPath } from './routes.ts'
 
 interface LinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'style'> {
   /** App-relative path only (no external URLs: those use a plain <a> with the untrusted rel). */
@@ -8,9 +8,14 @@ interface LinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'
   readonly children: ReactNode
 }
 
-/** Client-side navigation link. Modified clicks (new tab, etc.) fall through to the browser. */
+/**
+ * Client-side navigation link. Modified clicks (new tab, etc.) and links with a non-self
+ * `target` (e.g. _blank) fall through to the browser.
+ */
 export function Link({ to, children, onClick, ...rest }: LinkProps) {
-  if (!isInternalPath(to)) throw new TypeError('<Link> accepts app-relative paths only')
+  const normalized = toInternalPath(to)
+  if (normalized === null) throw new TypeError('<Link> accepts app-relative paths only')
+  const href: string = normalized
 
   function handleClick(event: MouseEvent<HTMLAnchorElement>) {
     onClick?.(event)
@@ -20,16 +25,17 @@ export function Link({ to, children, onClick, ...rest }: LinkProps) {
       event.metaKey ||
       event.ctrlKey ||
       event.shiftKey ||
-      event.altKey
+      event.altKey ||
+      (rest.target !== undefined && rest.target !== '_self')
     ) {
       return
     }
     event.preventDefault()
-    navigate(to)
+    navigate(href)
   }
 
   return (
-    <a href={to} onClick={handleClick} {...rest}>
+    <a href={href} onClick={handleClick} {...rest}>
       {children}
     </a>
   )

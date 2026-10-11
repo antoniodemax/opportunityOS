@@ -122,9 +122,11 @@ export function AppShell({ route, children }: AppShellProps) {
             The system researches, ranks, explains and drafts. <span className="text-ink">You decide every application</span>{' '}
             submitted in your name.
           </p>
-          <Link to="/system/states" className="label hover:text-signal">
-            Interface states
-          </Link>
+          {import.meta.env.DEV && (
+            <Link to="/system/states" className="label hover:text-signal">
+              Interface states
+            </Link>
+          )}
         </div>
       </footer>
     </div>

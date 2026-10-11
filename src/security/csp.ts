@@ -41,7 +41,9 @@ export function serializeCsp(directives: CspDirectives): string {
 // P1-T26); sending it from a plain-HTTP localhost server is meaningless.
 export const COMMON_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  // strict-origin, not no-referrer: no-referrer can make browsers send `Origin: null` on
+  // unsafe fetches, which the API's CSRF origin check rejects (API_SPEC 1.3).
+  'Referrer-Policy': 'strict-origin',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
 }

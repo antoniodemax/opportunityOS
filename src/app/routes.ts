@@ -18,6 +18,8 @@ export interface RouteDef {
   readonly title: string
   /** Shown in the primary navigation, in this order. */
   readonly nav: { readonly index: string; readonly label: string } | null
+  /** Development builds only (reference pages); production treats the path as not found. */
+  readonly devOnly?: true
 }
 
 export const ROUTES: readonly RouteDef[] = [
@@ -27,7 +29,7 @@ export const ROUTES: readonly RouteDef[] = [
   { id: 'privacy', path: '/privacy', title: 'Privacy and data', nav: { index: '04', label: 'Privacy' } },
   { id: 'admin', path: '/admin', title: 'Administration', nav: { index: '05', label: 'Admin' } },
   { id: 'sign-in', path: '/sign-in', title: 'Sign in', nav: null },
-  { id: 'system', path: '/system/states', title: 'Interface states', nav: null },
+  { id: 'system', path: '/system/states', title: 'Interface states', nav: null, devOnly: true },
 ]
 
 export const NOT_FOUND: RouteDef = { id: 'not-found', path: '', title: 'Page not found', nav: null }
@@ -39,20 +41,40 @@ export function normalizePath(pathname: string): string {
   return collapsed === '' ? '/' : collapsed
 }
 
-export function matchRoute(pathname: string): RouteDef {
+export function matchRoute(pathname: string, { includeDevRoutes = false }: { includeDevRoutes?: boolean } = {}): RouteDef {
   const path = normalizePath(pathname)
-  return ROUTES.find((route) => route.path === path) ?? NOT_FOUND
+  const route = ROUTES.find((candidate) => candidate.path === path)
+  if (route === undefined || (route.devOnly === true && !includeDevRoutes)) return NOT_FOUND
+  return route
 }
 
 export function documentTitle(route: RouteDef): string {
   return `${route.title} · Opportunity OS`
 }
 
+const PROBE_ORIGIN = 'https://app.invalid'
+
 /**
- * Only same-origin, app-relative paths may be pushed into history. Anything else (absolute
- * URLs, protocol-relative `//host`, `javascript:`) is refused so a crafted value can never
- * turn client-side navigation into an open redirect.
+ * Only same-origin, app-relative paths may be pushed into history. Returns the normalized
+ * `pathname + search + hash` or null. Rejected: absolute URLs, protocol-relative `//host`,
+ * backslashes, and whitespace or control characters anywhere (the URL parser strips tabs and
+ * newlines, so `/\t/evil.example` would otherwise resolve to `//evil.example`). The final
+ * check resolves the value against a probe origin and requires the origin to be unchanged.
  */
+export function toInternalPath(target: string): string | null {
+  if (!target.startsWith('/') || target.startsWith('//')) return null
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(target)) return null
+  let url: URL
+  try {
+    url = new URL(target, PROBE_ORIGIN)
+  } catch {
+    return null
+  }
+  if (url.origin !== PROBE_ORIGIN) return null
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
 export function isInternalPath(target: string): boolean {
-  return target.startsWith('/') && !target.startsWith('//') && !target.includes('\\')
+  return toInternalPath(target) !== null
 }

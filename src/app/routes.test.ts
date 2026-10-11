@@ -1,15 +1,20 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { documentTitle, isInternalPath, matchRoute, normalizePath, ROUTES } from './routes.ts'
+import { documentTitle, isInternalPath, matchRoute, normalizePath, ROUTES, toInternalPath } from './routes.ts'
 
 test('routes match exact paths, tolerating a trailing slash and duplicate slashes', () => {
   assert.equal(matchRoute('/').id, 'briefing')
   assert.equal(matchRoute('/opportunities/').id, 'opportunities')
   assert.equal(matchRoute('//profile').id, 'profile')
-  assert.equal(matchRoute('/system/states').id, 'system')
+  assert.equal(matchRoute('/system/states', { includeDevRoutes: true }).id, 'system')
   assert.equal(matchRoute('/nope').id, 'not-found')
   assert.equal(normalizePath(''), '/')
+})
+
+test('dev-only reference routes are not found in production builds (review nit)', () => {
+  assert.equal(matchRoute('/system/states').id, 'not-found')
+  assert.equal(matchRoute('/system/states', { includeDevRoutes: false }).id, 'not-found')
 })
 
 test('the five Phase 1 feature areas each have a route', () => {
@@ -18,11 +23,37 @@ test('the five Phase 1 feature areas each have a route', () => {
   assert.equal(new Set(ROUTES.map((r) => r.path)).size, ROUTES.length, 'paths are unique')
 })
 
-test('only app-relative paths can be navigated to', () => {
+test('only app-relative paths can be navigated to (review M2 vectors)', () => {
   assert.equal(isInternalPath('/profile'), true)
-  for (const bad of ['https://evil.example', '//evil.example', 'javascript:alert(1)', '/\\evil.example', 'profile']) {
-    assert.equal(isInternalPath(bad), false, bad)
-  }
+  const bad = [
+    'https://evil.example',
+    '//evil.example',
+    'javascript:alert(1)',
+    '/\\evil.example',
+    '\\\\evil.example',
+    'profile',
+    '',
+    '/\t/evil.example',
+    '/\n/evil.example',
+    '/\r/evil.example',
+    '\t//evil.example',
+    '/ /evil.example',
+    '/\u0000/evil.example',
+    '/\u007f/evil.example',
+    '/\u0085/evil.example',
+    '/\u00a0x', // NBSP is outside the control set; must still not change origin
+  ]
+  for (const target of bad.slice(0, -1)) assert.equal(toInternalPath(target), null, JSON.stringify(target))
+  // The URL parser percent-encodes NBSP in the path; origin is unchanged so it is allowed.
+  assert.equal(toInternalPath('/\u00a0x'), '/%C2%A0x')
+})
+
+test('internal paths are returned normalized (pathname + search + hash)', () => {
+  assert.equal(toInternalPath('/profile'), '/profile')
+  assert.equal(toInternalPath('/jobs?q=a b'.replace(' ', '%20') + '#top'), '/jobs?q=a%20b#top')
+  assert.equal(toInternalPath('/a/../profile'), '/profile')
+  assert.equal(toInternalPath('/a/%2e%2e/profile'), '/profile')
+  assert.equal(toInternalPath('/x?next=//evil.example'), '/x?next=//evil.example')
 })
 
 test('document titles name the page and the product', () => {

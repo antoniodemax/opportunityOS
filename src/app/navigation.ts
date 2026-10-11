@@ -1,6 +1,6 @@
 // Minimal History API store for the router. Browser-only (not imported by node tests).
 import { useSyncExternalStore } from 'react'
-import { isInternalPath } from './routes.ts'
+import { toInternalPath } from './routes.ts'
 
 const listeners = new Set<() => void>()
 
@@ -24,9 +24,10 @@ export function usePathname(): string {
 }
 
 export function navigate(to: string, { replace = false }: { replace?: boolean } = {}): void {
-  if (!isInternalPath(to)) throw new TypeError('navigate() accepts app-relative paths only')
-  if (to === window.location.pathname + window.location.search + window.location.hash) return
-  if (replace) window.history.replaceState(null, '', to)
-  else window.history.pushState(null, '', to)
+  const target = toInternalPath(to)
+  if (target === null) throw new TypeError('navigate() accepts app-relative paths only')
+  if (target === window.location.pathname + window.location.search + window.location.hash) return
+  if (replace) window.history.replaceState(null, '', target)
+  else window.history.pushState(null, '', target)
   emit()
 }

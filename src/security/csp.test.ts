@@ -32,7 +32,7 @@ test('dev CSP relaxes only script-src and style-src (documented dev exceptions)'
 test('preview and dev servers send the security headers', () => {
   for (const headers of [previewHeaders(), devServerHeaders()]) {
     assert.equal(headers['X-Content-Type-Options'], 'nosniff')
-    assert.equal(headers['Referrer-Policy'], 'no-referrer')
+    assert.equal(headers['Referrer-Policy'], 'strict-origin')
     assert.match(headers['Content-Security-Policy'] ?? '', /frame-ancestors 'none'/)
   }
   assert.equal(previewHeaders()['Content-Security-Policy'], serializeCsp(PRODUCTION_CSP))

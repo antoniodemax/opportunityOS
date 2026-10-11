@@ -4,7 +4,7 @@
 // D-002; React's text-child escaping is relied on and the Playwright XSS corpus is P1-T26.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { normalizeSafeTree, SAFE_LIMITS, safeHref, UNTRUSTED_LINK_REL } from './safeContent.ts'
+import { cutAtCodePoint, normalizeSafeTree, SAFE_LIMITS, safeHref, UNTRUSTED_LINK_REL } from './safeContent.ts'
 
 test('safeHref allows only absolute http(s) URLs without credentials', () => {
   assert.equal(safeHref('https://example.org/jobs/1'), 'https://example.org/jobs/1')
@@ -109,4 +109,63 @@ test('garbage input yields an empty tree, never a throw', () => {
   for (const input of [null, undefined, 'string', 42, { blocks: 'x' }, [null, 1, 'a']]) {
     assert.deepEqual(normalizeSafeTree(input), [])
   }
+})
+
+test('nested links are flattened to text inside the outer link (review L2)', () => {
+  const tree = normalizeSafeTree([
+    {
+      type: 'paragraph',
+      children: [
+        {
+          type: 'link',
+          href: 'https://outer.example/',
+          children: [
+            { type: 'text', text: 'outer ' },
+            {
+              type: 'emphasis',
+              children: [{ type: 'link', href: 'https://inner.example/', children: [{ type: 'text', text: 'inner' }] }],
+            },
+          ],
+        },
+      ],
+    },
+  ])
+  assert.deepEqual(tree, [
+    {
+      type: 'paragraph',
+      children: [
+        {
+          type: 'link',
+          href: 'https://outer.example/',
+          children: [{ type: 'text', text: 'outer ' }, { type: 'emphasis', children: [{ type: 'text', text: 'inner' }] }],
+        },
+      ],
+    },
+  ])
+  assert.doesNotMatch(JSON.stringify(tree), /inner\.example/)
+})
+
+test('total text across the tree is capped (review L3)', () => {
+  const chunk = 'x'.repeat(SAFE_LIMITS.maxTextLength)
+  const blocks = Array.from({ length: 30 }, () => ({ type: 'paragraph', children: [{ type: 'text', text: chunk }] }))
+  const out = normalizeSafeTree(blocks)
+  const total = out.reduce(
+    (n, b) => n + (b.type === 'paragraph' ? b.children.reduce((m, c) => m + (c.type === 'text' ? c.text.length : 0), 0) : 0),
+    0,
+  )
+  assert.equal(total, SAFE_LIMITS.maxTotalText)
+  assert.equal(SAFE_LIMITS.maxTotalText, 200_000)
+})
+
+test('cuts never split a surrogate pair (review L3)', () => {
+  const emoji = '\u{1F600}' // two UTF-16 units
+  assert.equal(cutAtCodePoint(`ab${emoji}`, 3), 'ab')
+  assert.equal(cutAtCodePoint(`ab${emoji}`, 4), `ab${emoji}`)
+  assert.equal(cutAtCodePoint('abc', 0), '')
+  const text = `${'a'.repeat(SAFE_LIMITS.maxTextLength - 1)}${emoji}`
+  const [block] = normalizeSafeTree([{ type: 'paragraph', children: [{ type: 'text', text }] }])
+  const node = block?.type === 'paragraph' ? block.children[0] : undefined
+  assert.ok(node?.type === 'text')
+  assert.equal(node.text.length, SAFE_LIMITS.maxTextLength - 1, 'the half pair is dropped, not kept')
+  assert.doesNotMatch(node.text, /[\uD800-\uDBFF]$/, 'no dangling high surrogate')
 })

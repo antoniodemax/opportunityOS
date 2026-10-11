@@ -19,26 +19,29 @@ const PAGES: Record<RouteId, () => ReactNode> = {
   privacy: () => <PrivacyPage />,
   admin: () => <AdminPage />,
   'sign-in': () => <SignInPage />,
-  system: () => <InterfaceStatesPage />,
+  // Dev-only reference page: in production builds DEV is the constant false, so this branch
+  // and the specimen page are removed from the bundle.
+  system: import.meta.env.DEV ? () => <InterfaceStatesPage /> : () => <NotFoundPage />,
   'not-found': () => <NotFoundPage />,
 }
 
 function App() {
   const pathname = usePathname()
-  const route = matchRoute(pathname)
-  const firstRender = useRef(true)
+  const route = matchRoute(pathname, { includeDevRoutes: import.meta.env.DEV })
+  // Previous pathname, not a "first render" flag: StrictMode runs effects twice on mount, and
+  // keying on the route object would also refire on unrelated re-renders (review L7).
+  const previousPathname = useRef<string | null>(null)
 
   useEffect(() => {
-    document.title = documentTitle(route)
-    // After client-side navigation, move focus to the new page's h1 so assistive technology
-    // announces it. Not on first load: the browser's default focus is correct there.
-    if (firstRender.current) {
-      firstRender.current = false
-      return
-    }
+    document.title = documentTitle(matchRoute(pathname, { includeDevRoutes: import.meta.env.DEV }))
+    const previous = previousPathname.current
+    previousPathname.current = pathname
+    // Only after a real client-side navigation: move focus to the new page's h1 so assistive
+    // technology announces it. On first load the browser's default focus is correct.
+    if (previous === null || previous === pathname) return
     document.getElementById('page-title')?.focus()
     window.scrollTo({ top: 0 })
-  }, [route])
+  }, [pathname])
 
   return (
     <FeaturesProvider>
