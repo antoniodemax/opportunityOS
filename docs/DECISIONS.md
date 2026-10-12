@@ -77,3 +77,8 @@ An authorization is valid only if written here by the owner (or recorded from th
 - Status: ACCEPTED (engineering naming; no owner rights affected).
 - `APP_ENV` (not `ENVIRONMENT`) is the environment variable, required with no default. `LIMITER_PEPPER` is the S4 pepper variable.
 - `PRIV4_RELEASE_CONDITION_PASSED=true` is an interim operator attestation that NFR-PRIV-4 was recorded passed; it is the only way `REGISTRATION_MODE=open` is accepted in staging/production. Setting it is an owner action and must correspond to a recorded NFR-PRIV-4 sign-off in this file; later it should be tied to a recorded artifact or DB row.
+
+### D-016 Sponsorship constraint applicability (2026-10-12, orchestrator, from P1-T20 / RG3)
+- Status: PROPOSED (product rule; owner may override).
+- The sponsorship constraint applies only when the profile says sponsorship is needed or unsure. When the profile says it is not needed, the constraint is `not_applicable` and does not pull overall eligibility to `unknown`. When the profile does not say, it is `unknown`. For needed/unsure, unstated or unknown sponsorship is never eligible (FR-MATCH-5 unchanged).
+- Why: otherwise every Phase 1 Jobicy job (sponsorship always unstated) would be `unknown` for users who need no sponsorship, which is misleading. Amends PRD FR-MATCH-3.2 and IMPLEMENTATION_PLAN P1-T20 acceptance 3; see docs/MATCHING.md.
