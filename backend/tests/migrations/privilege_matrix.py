@@ -66,7 +66,7 @@ EXPECTED_TABLES: dict[str, TablePrivileges] = {
         "purge_owner": frozenset({"SELECT", "DELETE"}),
     },
     "public.auth_failure_events": {
-        "app_api": frozenset({"INSERT"}),
+        # app_api: column INSERT only (EXPECTED_COLUMNS); occurred_at is the DB default
         "app_worker": frozenset({"SELECT"}),  # no DELETE: retention_purge only (M-3)
         "purge_owner": frozenset({"DELETE"}),
     },
@@ -99,6 +99,7 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
         | _cols("UPDATE", "status", "run_at", "attempts", "last_error"),
     },
     "public.auth_failure_events": {
+        "app_api": _cols("INSERT", "id", "event", "key_hash", "request_id"),
         "purge_owner": _cols("SELECT", "id", "occurred_at"),
     },
 }

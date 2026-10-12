@@ -665,7 +665,13 @@ def _grants() -> None:
     grant_app_roles("audit_events", api=["SELECT"], worker=["SELECT"])
     grant_app_roles("audit_chain_heads", api=["SELECT"], worker=["SELECT"])
     grant_app_roles("audit_principals")
-    grant_app_roles("auth_failure_events", api=["INSERT"], worker=["SELECT"])
+    # occurred_at is NOT in the column grant: the DB default stamps it, so a caller cannot
+    # back- or future-date a row to dodge the 7-day retention.
+    grant_app_roles(
+        "auth_failure_events",
+        api=["INSERT (id, event, key_hash, request_id)"],
+        worker=["SELECT"],
+    )
 
     grant_owner_role("audit_events", "audit_owner", ["INSERT", "SELECT"])
     grant_owner_role("audit_chain_heads", "audit_owner", ["INSERT", "SELECT", "UPDATE"])
