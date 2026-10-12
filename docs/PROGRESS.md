@@ -34,7 +34,7 @@
 | T18 RG3 gate | PASS (sources/matching review + re-verify in combined review) | c5c56aa, 54202ec, 8c9c302 |
 | T19 jobs API | DONE, combined review PASS | 3ff9235, 8c9c302 |
 | T20 matching + wiring | DONE, reviewed | 9a9be77, 54202ec, 3ff9235 |
-| T21 privacy export/delete | PARTIAL: built and tested (see "T21 evidence"); not reviewed, not committed, manual export inspection not done | |
+| T21 privacy export/delete | DONE; independent review pass-with-fixes, all 6 findings fixed (formal re-verify NOT RUN) | 8e6f9df, 19f6df6 |
 | T22/T22A admin API + CLI ops | NOT DONE (admin routes disabled by design until TOTP) | |
 | T23 RG4 gate | PARTIAL: combined review covered T12/T17/T19/T20; T21/T22 not built | |
 | T24 jobs screens | DONE; verified live against backend | ed1b29a, db4613f |
@@ -46,7 +46,7 @@
 | T30 docs/runbooks | PARTIAL (PROGRESS, MATCHING, README updates) | |
 | T31 RG5 / T32 Phase 1 exit | NOT DONE; Phase 1 NOT exited | |
 
-Latest verification (orchestrator, 2026-10-12): backend `pytest -q` with DB: 1568 passed, 1 NOT RUN (no previous release); ruff, format, mypy (90 files), lint-imports (3 kept) clean. Frontend: eslint, typecheck, 158 tests, build, size 101.73 kB/200 kB pass.
+Latest verification (orchestrator, 2026-10-12): backend `pytest -q` with DB: 1585 passed at 8e6f9df (agent run after T21 fixes: 1598 passed; orchestrator reran privacy+security: 86 passed); earlier 1568 passed, 1 NOT RUN (no previous release); ruff, format, mypy (90 files), lint-imports (3 kept) clean. Frontend: eslint, typecheck, 158 tests, build, size 101.73 kB/200 kB pass.
 
 Known follow-ups: migration 0003 was edited in place after first apply (move to a new revision before any deployment, L7); fit_desc recomputes up to 500 matches per request (T28); no R-READ limit on GETs; no per-IP limit on public policy reads while IP limits are off; jobs routes lack typed response models/OpenAPI export.
 
