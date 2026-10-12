@@ -217,3 +217,19 @@ def apply_statuses(
         .values(closed_at=now, updated_at=now)
     )
     return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+
+def touch_seen(session: Session, source_id: uuid.UUID, ids: list[str], *, now: datetime) -> int:
+    """Advance ``last_seen_at`` for existing jobs whose items were present but quarantined."""
+    if not ids:
+        return 0
+    result = session.execute(
+        update(_JOBS)
+        .where(
+            _JOBS.c.source_id == source_id,
+            _JOBS.c.source_job_id.in_(ids),
+            _JOBS.c.taken_down_at.is_(None),
+        )
+        .values(last_seen_at=now)
+    )
+    return int(result.rowcount or 0)  # type: ignore[attr-defined]

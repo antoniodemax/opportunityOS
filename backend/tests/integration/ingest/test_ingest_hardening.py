@@ -182,3 +182,61 @@ def test_host_trigger_fires_only_for_url_columns_and_evidence_url_is_safe(db: Db
             "UPDATE public.jobs SET sponsorship_status = 'available', "
             "sponsorship_evidence_quote = 'q', sponsorship_evidence_url = 'https://x.example/<a>'",
         )
+
+
+def test_mass_quarantine_is_partial_degraded_and_never_marks_jobs_missed(db: Db) -> None:
+    """Re-review: a pass whose items are (mostly) all quarantined must not count as complete,
+    must not age any job toward "may be closed", and must show degraded health."""
+    enable_jobicy(db)
+    clock = FakeClock()
+    ingestor(db, Scripted(TWO_PAGES), clock).run_due()
+    stored = _ids(db)
+
+    class AllThrow(JobicyAdapter):
+        def normalize(self, item: Mapping[str, Any], *, fetched_at: datetime) -> NormalizedJob:
+            raise RuntimeError("adapter bug")
+
+    seen_before = dict(db.run("postgres", "SELECT source_job_id, last_seen_at FROM public.jobs"))
+    for _ in range(2):
+        clock.advance(hours=7)
+        ing = Ingestor(
+            db.factory("app_worker"), Scripted(TWO_PAGES), clock=clock,
+            adapters={"jobicy": AllThrow},
+        )  # fmt: skip
+        (report,) = ing.run_due()
+        assert report.status == "partial"
+        assert _last_run(db)[:2] == ("partial", "QUARANTINE_THRESHOLD")
+    assert db.run("postgres", "SELECT DISTINCT missed_refreshes FROM public.jobs") == [(0,)]
+    seen_after = dict(db.run("postgres", "SELECT source_job_id, last_seen_at FROM public.jobs"))
+    assert all(seen_after[k] > seen_before[k] for k in stored)  # quarantined ids still seen
+    failures, last_success = db.run(
+        "postgres",
+        "SELECT consecutive_failures, last_success_at FROM public.sources WHERE key = 'jobicy'",
+    )[0]
+    assert failures == 2
+    assert last_success == FakeClock().now  # unchanged since the first, healthy pass
+
+
+def test_one_bad_item_out_of_eight_still_counts_as_complete(db: Db) -> None:
+    enable_jobicy(db)
+
+    class OneBad(JobicyAdapter):
+        def normalize(self, item: Mapping[str, Any], *, fetched_at: datetime) -> NormalizedJob:
+            if isinstance(item, Mapping) and item.get("id") == 110001:
+                raise RuntimeError("adapter bug")
+            return super().normalize(item, fetched_at=fetched_at)
+
+    # page 1 holds 8 items (page 2 two more); one of them throws
+    ing = Ingestor(
+        db.factory("app_worker"),
+        Scripted(TWO_PAGES),
+        clock=FakeClock(),
+        adapters={"jobicy": OneBad},
+    )
+    (report,) = ing.run_due()
+    assert report.status == "success"
+    assert report.outcome == "complete"
+    assert report.quarantined == report.fetched - len(valid_ids(*TWO_PAGES)) + 1
+    assert db.run(
+        "postgres", "SELECT consecutive_failures FROM public.sources WHERE key = 'jobicy'"
+    ) == [(0,)]

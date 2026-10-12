@@ -140,8 +140,12 @@ def test_invalid_items_are_quarantined_with_reason_and_not_retried(db: Db) -> No
     enable_jobicy(db)
     fixtures = ("synthetic_item_malformed.json",)
     (report,) = ingestor(db, Scripted(fixtures), FakeClock()).run_due()
-    assert report.status == "success"
     assert report.quarantined > 0
+    # The malformed fixture is mostly bad items: above the 50% quarantine threshold the pass is
+    # recorded `partial` with QUARANTINE_THRESHOLD instead of success (re-review fix).
+    assert report.quarantined / report.fetched > 0.5
+    assert report.status == "partial"
+    assert _runs(db)[0][6] == "QUARANTINE_THRESHOLD"
     failures = _runs(db)[0][7]
     assert len(failures) == report.quarantined
     assert all(set(f) == {"item", "reason"} for f in failures)

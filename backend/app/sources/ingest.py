@@ -42,6 +42,7 @@ from app.jobs.upsert import (
     apply_statuses,
     mark_missed,
     status_candidates,
+    touch_seen,
     upsert_normalized,
 )
 from app.platform.db import transaction
@@ -63,6 +64,8 @@ FAILURE_BACKOFF_CAP: Final = timedelta(hours=6)
 ABANDONED: Final = "WorkerRestart:RUN_ABANDONED"
 KILLED: Final = "SourceDisabled:KILL_SWITCH"
 HEARTBEAT_EVERY: Final = 100
+QUARANTINE_THRESHOLD: Final = 0.5  # more than half the fetched items quarantined -> partial
+QUARANTINE_CODE: Final = "QUARANTINE_THRESHOLD"
 _ID_SAFE = frozenset("0123456789")
 
 
@@ -298,7 +301,9 @@ class Ingestor:
         interval = timedelta(hours=1)
         upserted = unchanged = quarantined = 0
         failures: list[dict[str, str]] = []
+        quarantined_ids: list[str] = []
         fetched = len(result.items)
+        error = result.error
         with transaction(self.factory) as session:
             if result.outcome in ("complete", "partial"):
                 for index, item in enumerate(result.items):
@@ -324,12 +329,24 @@ class Ingestor:
                             else:
                                 upserted += 1
                             continue
+                    ref = _item_ref(item, index)
+                    if not ref.startswith("#"):
+                        quarantined_ids.append(ref)
                     if len(failures) < MAX_FAILURES_RECORDED:
-                        failures.append({"item": _item_ref(item, index), "reason": reason})
-                if result.outcome == "complete":
-                    mark_missed(session, claim.source_id, pass_started_at=now)
+                        failures.append({"item": ref, "reason": reason})
+            degraded = fetched > 0 and quarantined / fetched > QUARANTINE_THRESHOLD
+            if degraded:
+                # Re-review: a mostly-quarantined pass says nothing reliable about which jobs
+                # left the feed. Never age jobs toward "may be closed" on it; the quarantined
+                # ids that already exist WERE in the feed, so they count as seen.
+                touch_seen(session, claim.source_id, quarantined_ids, now=now)
+                error = QUARANTINE_CODE
+            elif result.outcome == "complete":
+                mark_missed(session, claim.source_id, pass_started_at=now)
 
             status, source_values = self._health(claim, result, now, interval)
+            if degraded:
+                status, source_values = "partial", self._degraded_values(claim, now)
             session.execute(
                 update(_RUNS)
                 .where(_RUNS.c.id == claim.run_id)
@@ -341,7 +358,7 @@ class Ingestor:
                     items_upserted=upserted,
                     items_unchanged=unchanged,
                     items_quarantined=quarantined,
-                    error_summary=None if result.error is None else result.error[:200],
+                    error_summary=None if error is None else error[:200],
                     failures=failures,
                 )
             )
@@ -366,6 +383,17 @@ class Ingestor:
             return None, exc.reason
         except (DBAPIError, ValueError, TypeError):
             return None, "db_rejected"
+
+    @staticmethod
+    def _degraded_values(claim: _Claim, now: datetime) -> dict[str, Any]:
+        """Health degraded and backoff applied, exactly like a failed pass; no success."""
+        failures = claim.consecutive_failures + 1
+        backoff = min(timedelta(hours=1) * (2 ** min(failures - 1, 8)), FAILURE_BACKOFF_CAP)
+        return {
+            "last_error_at": now,
+            "consecutive_failures": failures,
+            "next_run_at": now + backoff,
+        }
 
     def _enabled(self, source_id: uuid.UUID) -> bool:
         with transaction(self.factory) as session:
