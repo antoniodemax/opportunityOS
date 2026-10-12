@@ -70,6 +70,41 @@ EXPECTED_TABLES: dict[str, TablePrivileges] = {
         "app_worker": frozenset({"SELECT"}),  # no DELETE: retention_purge only (M-3)
         "purge_owner": frozenset({"DELETE"}),
     },
+    # 0003_identity (P1-T09/T10; DATABASE_SCHEMA 2.1, 3, 6.4). Column grants in EXPECTED_COLUMNS.
+    "public.users": {
+        "identity_owner": frozenset({"SELECT", "INSERT", "UPDATE"}),
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
+    "public.sessions": {
+        "identity_owner": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
+    "public.one_time_tokens": {
+        "identity_owner": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
+    "public.policy_documents": {
+        "app_api": frozenset({"SELECT"}),
+        "identity_owner": frozenset({"SELECT"}),
+    },
+    "public.policy_acceptances": {
+        "app_api": frozenset({"SELECT", "INSERT"}),
+        "identity_owner": frozenset({"INSERT"}),
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
+    "public.registration_invites": {
+        "identity_owner": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+    },
+    "public.system_settings": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT"}),
+        "identity_owner": frozenset({"SELECT"}),
+        "purge_owner": frozenset({"SELECT"}),
+    },
+    "public.gate_keys": {"gate_owner": frozenset({"SELECT"})},  # SEC-DB-15: no app role
+    "public.rate_limit_buckets": {  # SEC-DB-18: no app-role privilege at all
+        "limiter_owner": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+    },
 }
 
 
@@ -102,10 +137,63 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
         "app_api": _cols("INSERT", "id", "event", "key_hash", "request_id"),
         "purge_owner": _cols("SELECT", "id", "occurred_at"),
     },
+    # 0003_identity: no SELECT on password_hash / token_hash for any app role (SEC-DB-05).
+    "public.users": {
+        "app_api": _cols(
+            "SELECT",
+            "id",
+            "email",
+            "email_normalized",
+            "role",
+            "email_verified_at",
+            "status",
+            "deletion_requested_at",
+            "profile_revision",
+            "audit_principal_id",
+            "created_at",
+            "updated_at",
+        )
+        | _cols("UPDATE", "profile_revision", "updated_at"),
+        "app_worker": _cols(
+            "SELECT", "id", "email", "email_normalized", "status", "audit_principal_id"
+        ),
+        "gate_owner": _cols("SELECT", "id", "status", "role"),
+        "audit_owner": _cols("SELECT", "id", "role"),
+        "admin_owner": _cols("SELECT", "id", "role", "status"),
+    },
+    "public.sessions": {
+        "app_api": _cols(
+            "SELECT",
+            "id",
+            "user_id",
+            "created_at",
+            "last_seen_at",
+            "idle_expires_at",
+            "absolute_expires_at",
+            "reauth_at",
+            "user_agent_summary",
+            "revoked_at",
+        ),
+        "gate_owner": _cols(
+            "SELECT",
+            "id",
+            "user_id",
+            "revoked_at",
+            "idle_expires_at",
+            "absolute_expires_at",
+            "reauth_at",
+        ),
+    },
+    "public.one_time_tokens": {
+        "app_api": _cols(
+            "SELECT", "id", "user_id", "purpose", "expires_at", "consumed_at", "created_at"
+        ),
+    },
 }
 
 # signature (regprocedure text) -> (owner, EXECUTE grantees). DATABASE_SCHEMA 2.4.
 _AUDIT_ARGS = "text, text, text, uuid, text, jsonb"
+_CTX = "ctx_proof"
 EXPECTED_DEFINERS: dict[str, tuple[str, frozenset[str]]] = {
     "public.retention_purge()": ("purge_owner", frozenset({"app_worker"})),
     f"public.audit_append({_AUDIT_ARGS})": ("audit_owner", frozenset({"app_api", "app_worker"})),
@@ -122,6 +210,44 @@ EXPECTED_DEFINERS: dict[str, tuple[str, frozenset[str]]] = {
         "audit_owner",
         frozenset(),
     ),
+    # 0003_identity (DATABASE_SCHEMA 2.4, 2.5, 3.5, 3.6)
+    "public.users_create_principal()": ("audit_owner", frozenset()),  # trigger only
+    f"public.ctx_verify({_CTX}, text, text, uuid, uuid, text[])": (
+        "gate_owner",
+        frozenset({"identity_owner", "admin_owner"}),
+    ),
+    "public.session_lookup(bytea)": ("identity_owner", frozenset({"app_api"})),
+    "public.token_verify(text, bytea)": ("identity_owner", frozenset({"app_api"})),
+    "public.email_recipient_lookup(text)": ("identity_owner", frozenset({"app_worker"})),
+    f"public.auth_lookup_user(text, {_CTX})": ("identity_owner", frozenset({"app_api"})),
+    f"public.user_register(uuid, text, text, text, bytea, uuid, uuid, bytea, {_CTX})": (
+        "identity_owner",
+        frozenset({"app_api"}),
+    ),
+    f"public.session_create(uuid, uuid, bytea, text, {_CTX})": (
+        "identity_owner",
+        frozenset({"app_api"}),
+    ),
+    f"public.session_touch({_CTX})": ("identity_owner", frozenset({"app_api"})),
+    f"public.session_set_reauth({_CTX})": ("identity_owner", frozenset({"app_api"})),
+    f"public.session_revoke(uuid, {_CTX})": ("identity_owner", frozenset({"app_api"})),
+    f"public.session_revoke_all(boolean, {_CTX})": ("identity_owner", frozenset({"app_api"})),
+    f"public.token_issue(text, text, bytea, {_CTX})": ("identity_owner", frozenset({"app_api"})),
+    f"public.email_verify_complete(bytea, {_CTX})": ("identity_owner", frozenset({"app_api"})),
+    f"public.password_reset_complete(bytea, text, {_CTX})": (
+        "identity_owner",
+        frozenset({"app_api"}),
+    ),
+    f"public.password_change(text, uuid, bytea, {_CTX})": (
+        "identity_owner",
+        frozenset({"app_api"}),
+    ),
+    "public.purge_expired_auth()": ("identity_owner", frozenset({"app_worker"})),
+    "public.rate_limit_hit(text, bytea, timestamp with time zone, interval)": (
+        "limiter_owner",
+        frozenset({"app_api"}),
+    ),
+    "public.rate_limit_purge()": ("limiter_owner", frozenset({"app_worker"})),
 }
 
 

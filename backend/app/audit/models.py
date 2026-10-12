@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Index, LargeBinary, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, ForeignKey, Index, LargeBinary, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import DateTime, Uuid
@@ -21,13 +21,13 @@ from app.platform.db import Base
 
 
 class AuditPrincipal(Base):
-    """``user_id`` gets its FK to ``users`` in P1-T09 (the table does not exist yet)."""
+    """``user_id`` references ``users`` (FK added in 0003_identity, P1-T09)."""
 
     __tablename__ = "audit_principals"
     __table_args__ = (UniqueConstraint("user_id", name="uq_audit_principals_user_id"),)
 
     principal_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
-    user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"))
 
 
 class AuditChainHead(Base):

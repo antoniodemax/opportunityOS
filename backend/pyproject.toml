@@ -6,16 +6,18 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.0",
     "fastapi>=0.143.0",
+    "httpx>=0.28.1",
     "psycopg[binary]>=3.3.6",
+    "pwdlib[argon2]>=0.2.1",
     "pydantic>=2.14.0",
     "pydantic-settings>=2.15.0",
+    "pynacl>=1.5.0",
     "sqlalchemy>=2.1.4",
     "uvicorn[standard]>=0.54.0",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "hypothesis>=6.169.0",
     "import-linter>=2.15",
     "mypy>=2.4.0",
@@ -42,6 +44,9 @@ ignore = ["N818"]  # error classes mirror API_SPEC 1.5 names (NotFound, Conflict
 # Integration tests compose SQL from test-controlled constants (ids they generated, fixed
 # column lists); no external input reaches those strings.
 "tests/integration/**" = ["S101", "S105", "S106", "S608"]
+# Migration DDL/PLpgSQL is built from reviewed module constants only (no runtime value);
+# S105 trips on a column-list constant named *TOKEN*.
+"migrations/versions/0003_identity.py" = ["S105", "S608"]
 # SEC-DB-22 case table: one unbroken SQL statement per refused transition reads best.
 "tests/integration/queue/test_worker_guard.py" = ["S101", "S608", "E501"]
 

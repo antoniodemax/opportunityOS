@@ -8,8 +8,14 @@ stale re-auth 401 ``REAUTH_REQUIRED``; not an admin 403 ``FORBIDDEN``. Admin rou
 404 ``NOT_FOUND`` (as if unmounted) while ``ADMIN_API_ENABLED`` is off, the default in staging
 and production (D8); they stay registered so the enumeration still covers them.
 
-``current_context`` is the principal source. Until the session dependency lands (P1-T10) it
-reads ``request.state.request_context``, which nothing sets, so every non-public route is 401.
+``current_context`` is the principal source: the session dependency
+(``app.identity.sessions.resolve_context``, P1-T10) runs ``session_lookup`` -> RequestContext ->
+GUCs -> ``session_touch`` in one transaction and caches the context on ``request.state``. Public
+routes never trigger a lookup.
+
+CSRF (P1-T10 acceptance 4, API_SPEC 1.3) is enforced here too, so every route that declares a
+policy gets it: unsafe methods need an allowlisted Origin/Referer and no cross-site
+Fetch-Metadata; authenticated routes also need ``X-CSRF-Token``; public ones JSON content type.
 """
 
 from __future__ import annotations
@@ -48,8 +54,21 @@ _ATTR: Final = "__route_policy__"
 
 
 def current_context(request: Request) -> RequestContext | None:
-    ctx = getattr(request.state, "request_context", None)
-    return ctx if isinstance(ctx, RequestContext) else None
+    from app.identity.sessions import resolve_context
+
+    return resolve_context(request)
+
+
+def _csrf(request: Request, ctx: RequestContext | None) -> None:
+    from app.identity.csrf import check_unsafe_request
+
+    settings = request.app.state.settings
+    check_unsafe_request(
+        request,
+        allowed_origins=settings.origins,
+        authenticated_session=None if ctx is None else ctx.session_id,
+        secret=settings.csrf_hmac_secret.get_secret_value(),
+    )
 
 
 def _now() -> datetime:
@@ -73,12 +92,15 @@ def _require_reauth(ctx: RequestContext) -> None:
 
 def _check(p: Policy, request: Request, ctx: RequestContext | None) -> None:
     if p is Policy.PUBLIC:
+        _csrf(request, None)
         return
     if (
         p in (Policy.ADMIN, Policy.ADMIN_REAUTH)
         and not request.app.state.settings.admin_api_enabled
     ):
         raise NotFound()
+    if ctx is not None:
+        _csrf(request, ctx)
     if p is Policy.SESSION:
         if ctx is None:
             raise Unauthenticated()
@@ -91,15 +113,20 @@ def _check(p: Policy, request: Request, ctx: RequestContext | None) -> None:
 
 
 def _make_dependency(p: Policy) -> Callable[..., None]:
+    def enforce_public(request: Request) -> None:
+        _check(p, request, None)
+
     def enforce(
         request: Request,
         ctx: RequestContext | None = Depends(current_context),  # noqa: B008
     ) -> None:
         _check(p, request, ctx)
 
-    setattr(enforce, _ATTR, p)
-    enforce.__name__ = f"policy_{p.value}"
-    return enforce
+    # Public routes never trigger a session lookup (no context dependency at all).
+    chosen: Callable[..., None] = enforce_public if p is Policy.PUBLIC else enforce
+    setattr(chosen, _ATTR, p)
+    chosen.__name__ = f"policy_{p.value}"
+    return chosen
 
 
 _DEPENDENCIES: Final = {p: _make_dependency(p) for p in Policy}

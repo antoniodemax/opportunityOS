@@ -16,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from tests.conftest import DbCluster
 from tests.migrations import definer_lint
 from tests.migrations.conftest import connect
+from tests.migrations.privilege_matrix import EXPECTED_DEFINERS
 from tests.migrations.schema_assertions import (
     definer_functions,
     non_always_triggers,
@@ -78,10 +79,11 @@ def test_audit_principals_rls_forced_with_owner_policies(migrator: Connection) -
 @pytest.mark.sec("SEC-DB-08")
 def test_every_definer_follows_the_template(migrator: Connection) -> None:
     definers = definer_functions(migrator)
-    assert len(definers) == 8  # retention_purge, audit_append, 5 wrappers, the core
+    # every definer at head is listed in the privilege matrix with its owner (0002 + 0003)
+    assert len(definers) == len(EXPECTED_DEFINERS)
     for signature, owner, config in definers:
         assert config == ("search_path=pg_catalog, pg_temp",), signature
-        assert owner in ("audit_owner", "purge_owner"), signature
+        assert owner == EXPECTED_DEFINERS[signature][0], signature
         assert not public_can_execute(migrator, signature), signature
 
 

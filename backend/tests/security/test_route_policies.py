@@ -193,7 +193,7 @@ def test_admin_routes_stay_enumerated_when_admin_api_is_off(
 
 
 def test_default_context_is_anonymous(set_env: Callable[..., None]) -> None:
-    """Until the session dependency lands (P1-T10) every non-public route answers 401."""
+    """Without a session cookie every non-public route answers 401 (no lookup is attempted)."""
     app = _policy_app(admin_api=True, set_env=set_env)
     with TestClient(app, raise_server_exceptions=False) as client:
         assert client.get("/api/v1/probe/public").status_code == 200

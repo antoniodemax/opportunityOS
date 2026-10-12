@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.platform import context
-from app.platform.db import create_db_engine
+from app.platform.db import create_db_engine, session_factory
 from app.platform.errors import AppError, ErrorDetail, error_response
 from app.platform.logging import configure_logging
 from app.platform.middleware import RequestContextMiddleware
@@ -114,6 +114,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db_engine = engine
+    if engine is not None:
+        from app.identity.passwords import PasswordHasher
+        from app.identity.sessions import IdentityRuntime
+        from app.platform.ctxproof import Minter
+        from app.platform.ratelimit import Limiter
+
+        app.state.identity = IdentityRuntime(
+            factory=session_factory(engine),
+            minter=Minter(settings.k_gate_current.get_secret_value()),
+            hasher=PasswordHasher(settings.password_hash_concurrency),
+            limiter=Limiter(settings.limiter_pepper.get_secret_value()),
+            settings=settings,
+        )
     readiness = ReadinessProbe(engine)  # result cached for READINESS_TTL_S (1.5 s)
 
     app.add_exception_handler(AppError, _app_error_handler)
@@ -121,8 +134,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_handler)
     app.add_middleware(RequestContextMiddleware)
 
+    # async: never waits for a worker thread, so an Argon2 burst cannot starve it (SEC-AUTH-09).
     @app.get("/healthz", include_in_schema=False, dependencies=[policy(Policy.PUBLIC)])
-    def healthz() -> dict[str, str]:
+    async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/readyz", include_in_schema=False, dependencies=[policy(Policy.PUBLIC)])
@@ -146,10 +160,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "ai": False,  # no Phase 1 feature uses an AI key
         }
         if settings.app_env != "production":
-            # Per-IP limiter not built yet (platform rate limiter, later task). Not
-            # advertised in production, where it is an internal operational detail.
-            features["ip_limits"] = False
+            # Per-IP limits apply only when the edge's X-Edge-Auth header can be verified
+            # (TRUSTED_PROXY_SECRET, API_SPEC 1.7). Not advertised in production.
+            features["ip_limits"] = settings.ip_limits_enabled
         return features
 
+    from app.identity.api import router as identity_router
+
+    api_v1.include_router(identity_router)
     app.include_router(api_v1)
     return app

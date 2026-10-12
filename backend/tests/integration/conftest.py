@@ -75,18 +75,42 @@ def db(db_cluster: DbCluster, migrated_db: str) -> Iterator[Db]:
         handle.dispose()
 
 
-def add_principal(db: Db, user_id: uuid.UUID | None = None) -> tuple[uuid.UUID, uuid.UUID]:
-    """Stand-in for the P1-T09 ``users`` AFTER INSERT trigger: (user_id, principal_id).
+def add_user(
+    db: Db,
+    user_id: uuid.UUID | None = None,
+    *,
+    email: str | None = None,
+    password_hash: str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA",  # noqa: S107
+    verified: bool = False,
+    status: str = "active",
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """Insert a ``users`` row as the owner CLI would (app_migrator): (user_id, principal_id).
 
     FORCE RLS binds app_migrator too (P1-T06 F2), so the row is written under that user's
-    transaction-local context.
+    transaction-local context; the AFTER INSERT trigger creates the audit principal (P1-T09).
     """
     uid = user_id or uuid.uuid4()
     principal = uuid.uuid4()
     with db.conn("app_migrator") as conn, conn.begin():
         conn.execute(text("SELECT set_config('app.user_id', :u, true)"), {"u": str(uid)})
         conn.execute(
-            text("INSERT INTO public.audit_principals (principal_id, user_id) VALUES (:p, :u)"),
-            {"p": principal, "u": uid},
+            text(
+                "INSERT INTO public.users (id, email, email_normalized, password_hash, "
+                "audit_principal_id, email_verified_at, status) VALUES (:u, :e, :e, :pw, :p, "
+                "CASE WHEN :v THEN now() END, :s)"
+            ),
+            {
+                "u": uid,
+                "e": email or f"{uid.hex[:12]}@example.test",
+                "pw": password_hash,
+                "p": principal,
+                "v": verified,
+                "s": status,
+            },
         )
     return uid, principal
+
+
+def add_principal(db: Db, user_id: uuid.UUID | None = None) -> tuple[uuid.UUID, uuid.UUID]:
+    """(user_id, principal_id) of a fresh user (the P1-T09 trigger creates the principal)."""
+    return add_user(db, user_id)

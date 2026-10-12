@@ -29,6 +29,9 @@ ALLOWED_FIELDS: frozenset[str] = frozenset(
     }
 )
 
+DEV_LINK_LOGGER = "app.email"
+DEV_LINK_EVENT = "email.outbox_dev_link"
+
 _EVENT_PATTERN = re.compile(r"[a-z0-9_.:-]{1,80}")
 _MAX_VALUE_LEN = 200
 
@@ -59,6 +62,14 @@ class JsonFormatter(logging.Formatter):
         for name in ALLOWED_FIELDS:
             if name in record.__dict__:
                 payload[name] = _clean_value(record.__dict__[name])
+        # P1-T09 acceptance 4: the DEV-ONLY outbox link, accepted from exactly one logger and
+        # event (app.email.outbox emits it only when APP_ENV=development).
+        if (
+            record.name == DEV_LINK_LOGGER
+            and event == DEV_LINK_EVENT
+            and "dev_link" in record.__dict__
+        ):
+            payload["dev_link"] = _clean_value(record.__dict__["dev_link"])
         if record.exc_info and record.exc_info[0] is not None and "error_class" not in payload:
             payload["error_class"] = record.exc_info[0].__name__
         # record.getMessage(), record.args, exc_text and stack_info are deliberately ignored.

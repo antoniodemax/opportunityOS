@@ -18,10 +18,13 @@ from types import FrameType
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.email.outbox import OutboxSender
+from app.email.port import EmailSender
+from app.email.smtp import SmtpSender
 from app.platform.db import create_db_engine, session_factory
 from app.platform.logging import configure_logging, log_event
-from app.platform.settings import SettingsError, load_settings
-from app.worker.handlers import HANDLERS
+from app.platform.settings import Settings, SettingsError, load_settings
+from app.worker.handlers import build_handlers
 from app.worker.loop import Worker
 
 logger = logging.getLogger("app.worker")
@@ -36,11 +39,17 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def email_sender(settings: Settings) -> EmailSender:
+    if settings.email_configured and settings.smtp_host and settings.smtp_from:
+        return SmtpSender(settings.smtp_host, settings.smtp_port, settings.smtp_from)
+    return OutboxSender(settings.app_env)  # refuses outside development/test
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
     configure_logging("INFO")  # before settings, so their warnings are JSON events too
     try:
-        settings = load_settings()
+        settings = load_settings("worker")
     except SettingsError:
         log_event(logger, logging.ERROR, "worker.settings_refused")
         return 2
@@ -52,7 +61,11 @@ def main(argv: list[str] | None = None) -> int:
     engine = create_db_engine(settings.database_url.get_secret_value(), pool_size=2, max_overflow=0)
     worker = Worker(
         session_factory(engine),
-        HANDLERS,
+        build_handlers(
+            private_key=settings.email_seal_private_key.get_secret_value(),
+            sender=email_sender(settings),
+            base_url=settings.public_app_url,
+        ),
         batch_size=args.batch,
         poll_interval=args.poll_interval,
         heartbeat=args.heartbeat_file,

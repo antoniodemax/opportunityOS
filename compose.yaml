@@ -27,6 +27,7 @@ x-runtime-env: &runtime_env
   SMTP_PORT: ${SMTP_PORT:-1025}
   SMTP_FROM: ${SMTP_FROM:-}
   ADMIN_API_ENABLED: ${ADMIN_API_ENABLED:-false}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:5173}
 
 # One backend image (api, worker, migrate). Only `api` declares `build`; the other two reuse
 # the tag with pull_policy: never (several services building one tag in parallel fails with
@@ -108,6 +109,11 @@ services:
       <<: *runtime_env
       CSRF_HMAC_SECRET: ${CSRF_HMAC_SECRET:-}
       LIMITER_PEPPER: ${LIMITER_PEPPER:-}
+      # P1-T10: API-only context-proof key ("<id>:<hex>", from `python -m app.cli gate-key rotate`)
+      # and the public half of the email sealing pair (`python -m app.cli seal-keygen`).
+      K_GATE_CURRENT: ${K_GATE_CURRENT:-}
+      EMAIL_SEAL_PUBLIC_KEY: ${EMAIL_SEAL_PUBLIC_KEY:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       DATABASE_URL: postgresql+psycopg://app_api:${APP_API_DB_PASSWORD:?APP_API_DB_PASSWORD is required}@db:5432/opportunity
     # Dev: reload on source changes (ARCHITECTURE section 10); source is mounted read-only.
     # compose.ci.yaml removes the mount and --reload so CI runs the image's own code.
@@ -147,6 +153,8 @@ services:
     pull_policy: never
     environment:
       <<: *runtime_env
+      # P1-T09: worker-only private half of the sealing pair; never K_GATE*, CSRF or pepper.
+      EMAIL_SEAL_PRIVATE_KEY: ${EMAIL_SEAL_PRIVATE_KEY:-}
       DATABASE_URL: postgresql+psycopg://app_worker:${APP_WORKER_DB_PASSWORD:?APP_WORKER_DB_PASSWORD is required}@db:5432/opportunity
     # P1-T07: the polling worker (ADR 0005). It runs the code baked into the image (no source
     # mount, so CI and dev behave alike; rebuild with `docker compose build api` after changes).

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.email.port import EmailSender
 from app.platform.logging import log_event
 from app.queue.service import ClaimedJob
 
@@ -44,19 +45,45 @@ def run_retention_purge(session: Session) -> RetentionCounts:
     return RetentionCounts(int(row[0]), int(row[1]), int(row[2]))
 
 
+def run_auth_purge(session: Session) -> int:
+    """Definer ``purge_expired_auth()`` (identity_owner, EXECUTE app_worker; P1-T10 item 6)."""
+    row = session.execute(text("SELECT * FROM public.purge_expired_auth()")).one()
+    return int(row[0]) + int(row[1]) + int(row[2])
+
+
+def run_rate_limit_purge(session: Session) -> int:
+    """Definer ``rate_limit_purge()`` (limiter_owner, EXECUTE app_worker; 3.5)."""
+    return int(session.execute(text("SELECT public.rate_limit_purge()")).scalar_one())
+
+
 def purge_expired(ctx: JobContext) -> None:
-    """Retention purge. P1-T10 adds ``purge_expired_auth`` and ``rate_limit_purge``; P1-T21 the
-    ``deletion_sla_status`` check (each a worker-executable definer)."""
+    """Manual (owner-CLI-enqueued) run of the same maintenance the loop runs inline; P1-T21 adds
+    the ``deletion_sla_status`` check."""
     counts = run_retention_purge(ctx.session)
+    auth = run_auth_purge(ctx.session)
+    limits = run_rate_limit_purge(ctx.session)
     log_event(
         logger,
         logging.INFO,
         "worker.retention_purged",
         job_type="purge_expired",
-        count=counts.background_jobs + counts.auth_failure_events + counts.source_runs,
+        count=counts.background_jobs
+        + counts.auth_failure_events
+        + counts.source_runs
+        + auth
+        + limits,
     )
 
 
 HANDLERS: Mapping[str, Handler] = {
     "purge_expired": purge_expired,
 }
+
+
+def build_handlers(
+    *, private_key: str, sender: EmailSender, base_url: str
+) -> Mapping[str, Handler]:
+    """The worker's handler table with the configured email sender (P1-T09)."""
+    from app.worker.send_email import SendEmailHandler
+
+    return {**HANDLERS, "send_email": SendEmailHandler(private_key, sender, base_url)}

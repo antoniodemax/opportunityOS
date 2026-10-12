@@ -36,7 +36,13 @@ from app.queue.service import (
     fail,
     sweep_expired,
 )
-from app.worker.handlers import Handler, JobContext, run_retention_purge
+from app.worker.handlers import (
+    Handler,
+    JobContext,
+    run_auth_purge,
+    run_rate_limit_purge,
+    run_retention_purge,
+)
 
 logger = logging.getLogger("app.worker")
 
@@ -148,6 +154,13 @@ class Worker:
             "worker.retention_purged",
             count=counts.background_jobs + counts.auth_failure_events + counts.source_runs,
         )
+        # P1-T10 item 6: each maintenance call in its own transaction.
+        with transaction(self.factory) as session:
+            auth = run_auth_purge(session)
+        log_event(logger, logging.INFO, "worker.auth_purged", count=auth)
+        with transaction(self.factory) as session:
+            limits = run_rate_limit_purge(session)
+        log_event(logger, logging.INFO, "worker.rate_limits_purged", count=limits)
 
     def _beat(self) -> None:
         if self.heartbeat is not None:

@@ -26,6 +26,15 @@ SETTING_ENV_NAMES = (
     "MIGRATOR_DATABASE_URL",
     "DATABASE_URL",
     "PGUSER",
+    # P1-T09/T10 identity settings
+    "K_GATE_CURRENT",
+    "K_GATE_PREVIOUS",
+    "EMAIL_SEAL_PUBLIC_KEY",
+    "EMAIL_SEAL_PRIVATE_KEY",
+    "ALLOWED_ORIGINS",
+    "PUBLIC_APP_URL",
+    "PASSWORD_HASH_CONCURRENCY",
+    "TRUSTED_PROXY_SECRET",
     # Present in ../.env for Compose and the DB harness; refused by Settings in the runtime
     # environment, so they are removed before every create_app() (RG1 review L3).
     "APP_MIGRATOR_DB_PASSWORD",
@@ -76,9 +85,23 @@ def deployed_env_name(request: pytest.FixtureRequest) -> str:
     return str(request.param)
 
 
+_GATE_SPEC = "1:" + secrets.token_hex(32)
+
+
+def _seal_pub() -> str:
+    from app.email.seal import generate_keypair
+
+    return generate_keypair()[0]
+
+
+_SEAL_PUB = _seal_pub()
+
+
 def _valid_deployed(app_env: str) -> dict[str, str]:
     return {
         "APP_ENV": app_env,
+        "K_GATE_CURRENT": _GATE_SPEC,
+        "EMAIL_SEAL_PUBLIC_KEY": _SEAL_PUB,
         "CSRF_HMAC_SECRET": STRONG_SECRET,
         "LIMITER_PEPPER": STRONG_PEPPER,
         "EMAIL_ADAPTER": "smtp",

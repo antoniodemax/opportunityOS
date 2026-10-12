@@ -26,6 +26,8 @@ COPY app ./app
 # P1-T03: the migrate step runs `alembic upgrade head`; the api reads the shipped head for /readyz.
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations
+# P1-T09: policy drafts (hashed by migration 0003) and the common-password list.
+COPY data ./data
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

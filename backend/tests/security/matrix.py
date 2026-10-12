@@ -23,13 +23,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 
+from app.identity import repo as identity_repo
 from app.platform.db import create_db_engine, session_factory
 from app.platform.errors import NotFound
 from app.platform.tenancy import RequestContext, TenantScope, scoped_transaction
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.integration.conftest import Db
+from tests.integration.conftest import Db, add_user
 
 Operation = Callable[[Session, TenantScope, uuid.UUID], object]
 
@@ -44,8 +46,118 @@ class MatrixResource:
     delete: Operation
 
 
-# Registered resources (none yet; P1-T09 onward add theirs).
-RESOURCES: dict[str, MatrixResource] = {}
+# --- P1-T09/T10 identity resources -------------------------------------------------------------
+# app_api has no UPDATE/DELETE on sessions, tokens or acceptances and UPDATE only on
+# users.profile_revision (privilege matrix, SEC-DB-09). Where no write path exists, the
+# "update"/"delete" operations exercise the only application path (the scoped lookup that
+# precedes any write) and must still be NotFound for another user's row.
+
+
+def _admin_rows(db: Db, sql: str) -> list[tuple[object, ...]]:
+    from sqlalchemy import create_engine, pool
+
+    engine = create_engine(db.url("postgres"), poolclass=pool.NullPool)
+    try:
+        with engine.connect() as conn:
+            return [tuple(r) for r in conn.execute(text(sql))]
+    finally:
+        engine.dispose()
+
+
+def _create_user(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    return owner
+
+
+def _create_session(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    sid = uuid.uuid4()
+    with db.conn("app_migrator") as conn, conn.begin():
+        conn.execute(text("SELECT set_config('app.user_id', :u, true)"), {"u": str(owner)})
+        conn.execute(
+            text(
+                "INSERT INTO public.sessions (id, user_id, token_hash, idle_expires_at, "
+                "absolute_expires_at) VALUES (:id, :u, :h, now() + interval '30 minutes', "
+                "now() + interval '8 hours')"
+            ),
+            {"id": sid, "u": owner, "h": secrets.token_bytes(32)},
+        )
+    return sid
+
+
+def _create_token(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    tid = uuid.uuid4()
+    with db.conn("app_migrator") as conn, conn.begin():
+        conn.execute(text("SELECT set_config('app.user_id', :u, true)"), {"u": str(owner)})
+        conn.execute(
+            text(
+                "INSERT INTO public.one_time_tokens (id, user_id, purpose, token_hash, "
+                "expires_at) VALUES (:id, :u, 'verify_email', :h, now() + interval '1 hour')"
+            ),
+            {"id": tid, "u": owner, "h": secrets.token_bytes(32)},
+        )
+    return tid
+
+
+def _create_acceptance(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    aid = uuid.uuid4()
+    with db.conn("app_migrator") as conn, conn.begin():
+        conn.execute(text("SELECT set_config('app.user_id', :u, true)"), {"u": str(owner)})
+        conn.execute(
+            text(
+                "INSERT INTO public.policy_acceptances (id, user_id, policy_document_id) "
+                "SELECT :id, :u, d.id FROM public.policy_documents d "
+                "WHERE d.kind = 'terms' AND d.is_current"
+            ),
+            {"id": aid, "u": owner},
+        )
+    return aid
+
+
+def _snapshot(table: str) -> Callable[[Db, uuid.UUID], object]:
+    def snap(db: Db, row_id: uuid.UUID) -> object:
+        found = _admin_rows(db, f"SELECT * FROM public.{table} WHERE id = '{row_id}'")  # noqa: S608
+        return found[0] if found else None
+
+    return snap
+
+
+RESOURCES: dict[str, MatrixResource] = {
+    "public.users": MatrixResource(
+        "public.users",
+        _create_user,
+        _snapshot("users"),
+        identity_repo.get_own_user,
+        identity_repo.bump_profile_revision,
+        identity_repo.get_own_user,
+    ),
+    "public.sessions": MatrixResource(
+        "public.sessions",
+        _create_session,
+        _snapshot("sessions"),
+        identity_repo.get_own_session,
+        identity_repo.get_own_session,
+        identity_repo.get_own_session,
+    ),
+    "public.one_time_tokens": MatrixResource(
+        "public.one_time_tokens",
+        _create_token,
+        _snapshot("one_time_tokens"),
+        identity_repo.get_own_token,
+        identity_repo.get_own_token,
+        identity_repo.get_own_token,
+    ),
+    "public.policy_acceptances": MatrixResource(
+        "public.policy_acceptances",
+        _create_acceptance,
+        _snapshot("policy_acceptances"),
+        identity_repo.get_own_acceptance,
+        identity_repo.get_own_acceptance,
+        identity_repo.get_own_acceptance,
+    ),
+}
 
 
 class Mode(StrEnum):

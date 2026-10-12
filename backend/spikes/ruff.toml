@@ -1,7 +1,0 @@
-# Throwaway spike code (P1-T06) is test code: same ignores as tests/** in pyproject.toml, plus
-# S608 (catalog/DDL strings built from fixed identifiers) and S311 (seeded test randomness).
-# Deleted with the spike.
-extend = "../pyproject.toml"
-
-[lint.per-file-ignores]
-"**" = ["S101", "S105", "S106", "S311", "S608"]

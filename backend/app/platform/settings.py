@@ -85,6 +85,20 @@ class Settings(BaseSettings):
 
     admin_api_enabled: bool = False
 
+    # P1-T09/T10 identity. K_GATE_CURRENT ("<key_id>:<64 hex>") is API-only (DATABASE_SCHEMA
+    # 2.5); the sealing private key is worker-only and the public key API-only (6.1, N-1).
+    k_gate_current: SecretStr = SecretStr("")
+    email_seal_public_key: str = ""
+    email_seal_private_key: SecretStr = SecretStr("")
+    # SPA origin(s) allowed on unsafe requests (CSRF origin check, NFR-SEC-4); comma-separated.
+    allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Base URL of the SPA used in emailed links (the token travels in the URL fragment).
+    public_app_url: str = "http://localhost:5173"
+    # Global Argon2 semaphore (SEC-AUTH-09): 2-4 concurrent hashes.
+    password_hash_concurrency: int = 3
+    # Shared secret the edge rewrite adds as X-Edge-Auth; unset = per-IP limits OFF (D9).
+    trusted_proxy_secret: SecretStr = SecretStr("")
+
     # Runtime role connection (app_api for the API, app_worker for the worker). Optional until
     # P1-T03 wires the engine; never the migrator or superuser role.
     database_url: SecretStr | None = None
@@ -97,6 +111,16 @@ class Settings(BaseSettings):
     @property
     def is_local(self) -> bool:
         return self.app_env in LOCAL_ENVS
+
+    @property
+    def origins(self) -> frozenset[str]:
+        return frozenset(
+            o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip()
+        )
+
+    @property
+    def ip_limits_enabled(self) -> bool:
+        return bool(self.trusted_proxy_secret.get_secret_value())
 
     @property
     def email_configured(self) -> bool:
@@ -151,8 +175,81 @@ def _env_names(error: ValidationError) -> list[str]:
     return sorted(set(names))
 
 
-def load_settings() -> Settings:
-    """Read the environment, apply D-P1-7, or raise SettingsError naming variables."""
+Role = Literal["api", "worker"]
+
+# Variables only the API may hold; the worker refuses to start with any of them (2.5: the worker
+# never holds K_gate). Matched case-insensitively, any K_GATE* name.
+_GATE_PREFIX = "K_GATE"
+
+
+def _gate_vars_present() -> list[str]:
+    return sorted(
+        {k.upper() for k, v in os.environ.items() if v and k.upper().startswith(_GATE_PREFIX)}
+    )
+
+
+def _private_seal_key_present() -> bool:
+    return any(k.upper() == "EMAIL_SEAL_PRIVATE_KEY" and v for k, v in os.environ.items())
+
+
+def _identity_checks(raw: Settings, role: Role, problems: list[str]) -> dict[str, object]:
+    """Role-specific key rules (P1-T09 item 5 and 8, P1-T10 item 0). Returns local updates."""
+    from app.email import seal
+    from app.platform import ctxproof  # local import: ctxproof imports nothing from here
+
+    updates: dict[str, object] = {}
+    if role == "api":
+        if _private_seal_key_present():
+            problems.append("EMAIL_SEAL_PRIVATE_KEY must not be present in the API environment")
+        gate = raw.k_gate_current.get_secret_value()
+        if gate:
+            try:
+                ctxproof.parse_key(gate)
+            except ValueError:
+                problems.append("K_GATE_CURRENT is invalid (expected <key_id>:<64 hex chars>)")
+        elif raw.is_local:
+            updates["k_gate_current"] = SecretStr(ctxproof.ephemeral_key())
+            log_event(logger, logging.WARNING, "settings.ephemeral_secret:k_gate_current")
+        else:
+            problems.append("K_GATE_CURRENT is missing")
+        pub = raw.email_seal_public_key
+        if pub:
+            try:
+                seal.parse_public_key(pub)
+            except ValueError:
+                problems.append("EMAIL_SEAL_PUBLIC_KEY is invalid")
+        elif raw.is_local:
+            updates["email_seal_public_key"] = seal.generate_keypair()[0]
+            log_event(logger, logging.WARNING, "settings.ephemeral_secret:email_seal_public_key")
+        else:
+            problems.append("EMAIL_SEAL_PUBLIC_KEY is missing")
+    else:
+        for name in _gate_vars_present():
+            problems.append(f"{name} must not be present in the worker environment")
+        priv = raw.email_seal_private_key.get_secret_value()
+        if priv:
+            try:
+                seal.parse_private_key(priv)
+            except ValueError:
+                problems.append("EMAIL_SEAL_PRIVATE_KEY is invalid")
+        elif raw.is_local:
+            updates["email_seal_private_key"] = SecretStr(seal.generate_keypair()[1])
+            log_event(logger, logging.WARNING, "settings.ephemeral_secret:email_seal_private_key")
+        else:
+            problems.append("EMAIL_SEAL_PRIVATE_KEY is missing")
+    if not 2 <= raw.password_hash_concurrency <= 4:
+        problems.append("PASSWORD_HASH_CONCURRENCY must be between 2 and 4")
+    return updates
+
+
+def load_settings(role: Role = "api") -> Settings:
+    """Read the environment, apply D-P1-7, or raise SettingsError naming variables.
+
+    ``role="worker"`` (P1-T09 item 8): the API-only secrets (CSRF_HMAC_SECRET, LIMITER_PEPPER)
+    are not required, any K_GATE* variable is refused and EMAIL_SEAL_PRIVATE_KEY is required;
+    the API refuses EMAIL_SEAL_PRIVATE_KEY and requires K_GATE_CURRENT and
+    EMAIL_SEAL_PUBLIC_KEY (outside development/test, where ephemeral values are generated).
+    """
     try:
         raw = Settings()
     except ValidationError as exc:
@@ -161,7 +258,7 @@ def load_settings() -> Settings:
         ) from None
 
     problems: list[str] = []
-    updates: dict[str, SecretStr] = {}
+    updates: dict[str, object] = {}
 
     # Every environment, local included: a runtime process must never connect as the
     # migrator or superuser role (the message names the variable only, never the URL).
@@ -181,14 +278,16 @@ def load_settings() -> Settings:
     for name in _migrator_vars_present():
         problems.append(f"{name} must not be present in the API/worker environment")
 
+    updates.update(_identity_checks(raw, role, problems))
+
     if raw.is_local:
-        for field in ("csrf_hmac_secret", "limiter_pepper"):
+        for field in ("csrf_hmac_secret", "limiter_pepper") if role == "api" else ():
             value = getattr(raw, field).get_secret_value()
             if _is_weak_secret(value):
                 updates[field] = SecretStr(secrets.token_urlsafe(48))
                 log_event(logger, logging.WARNING, f"settings.ephemeral_secret:{field}")
     else:
-        for field in ("csrf_hmac_secret", "limiter_pepper"):
+        for field in ("csrf_hmac_secret", "limiter_pepper") if role == "api" else ():
             value = getattr(raw, field).get_secret_value()
             if not value:
                 problems.append(f"{field.upper()} is missing")

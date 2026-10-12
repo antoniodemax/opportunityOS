@@ -41,7 +41,12 @@ _ENTRIES: Final[tuple[TableEntry, ...]] = (
     # 0001_baseline
     TableEntry("public.alembic_version", Ownership.S),
     # Identity (P1-T09): the class U root; RLS uses `id` in place of user_id (2.3).
-    TableEntry("public.users", Ownership.U, "id", models=("User",), planned="P1-T09"),
+    TableEntry(
+        "public.users",
+        Ownership.U,
+        "id",
+        models=("User",),
+    ),
     # 0002_audit_queue (P1-T07)
     TableEntry("public.background_jobs", Ownership.S),
     TableEntry("public.audit_events", Ownership.S),
@@ -53,6 +58,25 @@ _ENTRIES: Final[tuple[TableEntry, ...]] = (
         matrix_exempt="app roles hold no privilege on it; definer functions only (2.1, 6.2)",
     ),
     TableEntry("public.auth_failure_events", Ownership.S),
+    # 0003_identity (P1-T09/T10)
+    TableEntry(
+        "public.sessions",
+        Ownership.C,
+        "user_id",
+        models=("UserSession",),
+    ),
+    TableEntry(
+        "public.one_time_tokens",
+        Ownership.C,
+        "user_id",
+        models=("OneTimeToken",),
+    ),
+    TableEntry("public.policy_documents", Ownership.G),
+    TableEntry("public.policy_acceptances", Ownership.C, "user_id", models=("PolicyAcceptance",)),
+    TableEntry("public.registration_invites", Ownership.S),
+    TableEntry("public.system_settings", Ownership.S),
+    TableEntry("public.gate_keys", Ownership.S),
+    TableEntry("public.rate_limit_buckets", Ownership.S),
 )
 
 TABLES: Final = MappingProxyType({e.name: e for e in _ENTRIES})
