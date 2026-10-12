@@ -33,9 +33,12 @@ def _covered(table: str, cells: list[str]) -> bool:
         if f"`{table}`" in cell or f"`{table}." in cell:
             return True
         # "`profiles` + `profile_skills/experiences/...`" groups the profile child tables
-        if table.startswith("profile_") and "profile_" in cell:
-            if table.removeprefix("profile_") in cell:
-                return True
+        if (
+            table.startswith("profile_")
+            and "profile_" in cell
+            and table.removeprefix("profile_") in cell
+        ):
+            return True
     return False
 
 
