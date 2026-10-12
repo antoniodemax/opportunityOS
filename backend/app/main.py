@@ -18,6 +18,7 @@ from app.platform.errors import AppError, ErrorDetail, error_response
 from app.platform.logging import configure_logging
 from app.platform.middleware import RequestContextMiddleware
 from app.platform.migrate import ReadinessProbe
+from app.platform.policies import Policy, policy
 from app.platform.settings import Settings, load_settings
 
 # Framework/library HTTPExceptions: keep the 4xx status, map it to a stable code.
@@ -120,11 +121,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_handler)
     app.add_middleware(RequestContextMiddleware)
 
-    @app.get("/healthz", include_in_schema=False)
+    @app.get("/healthz", include_in_schema=False, dependencies=[policy(Policy.PUBLIC)])
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/readyz", include_in_schema=False)
+    @app.get("/readyz", include_in_schema=False, dependencies=[policy(Policy.PUBLIC)])
     def readyz() -> JSONResponse:
         # EP-OPS-02: database reachable AND alembic_version equals the shipped head.
         # Body is only ok/not_ready; causes are logged as events, never returned.
@@ -132,9 +133,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse({"status": "ok"})
         return JSONResponse({"status": "not_ready"}, status_code=503)
 
+    # Every route declares exactly one policy (API_SPEC 2; tests/security/test_route_policies.py).
     api_v1 = APIRouter(prefix="/api/v1")
 
-    @api_v1.get("/meta/features")
+    @api_v1.get("/meta/features", dependencies=[policy(Policy.PUBLIC)])
     def meta_features(response: Response) -> dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
         features: dict[str, Any] = {
