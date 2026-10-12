@@ -60,6 +60,7 @@ LICENSE_NOTE = (
 
 PAGE_SIZE = 200  # documented max and default
 MIN_PASS_INTERVAL_S = 3600  # "no more than once per hour"
+MIN_STATUS_INTERVAL_S = 3600  # status sync "hourly or less often"
 # The feed holds only the last 7 days. 25 pages x 200 = 5,000 jobs per pass, well above the
 # weekly volume suggested by the 2026-10-11 sample; reaching the cap ends the pass `partial`.
 MAX_PAGES_PER_PASS = 25
@@ -118,6 +119,7 @@ def parse_retry_after(value: str | None, now: datetime) -> float | None:
 class StatusResult:
     statuses: dict[str, str]  # id -> active | closed | unknown
     deferred: bool = False
+    rate_limited: bool = False
     retry_after_s: float | None = None
     error: str | None = None
 
@@ -258,6 +260,14 @@ class JobicyAdapter:
         last_pass_at: datetime | None,
         consecutive_deferrals: int = 0,
     ) -> PassResult:
+        """One bounded pass over the cursor pages.
+
+        `now` is the injected clock (the adapter never reads the wall clock). `last_pass_at`
+        is the START time of the last ATTEMPTED pass of any outcome (complete, partial,
+        deferred, failed); T17 persists it per source and passes it in, so failed or deferred
+        passes also count toward the once-per-hour rule. `consecutive_deferrals` (T17
+        persists it too) drives the 429 backoff when no Retry-After header is sent.
+        """
         if last_pass_at is not None:
             since = (now - last_pass_at).total_seconds()
             if since < MIN_PASS_INTERVAL_S:
@@ -334,16 +344,36 @@ class JobicyAdapter:
 
     # --- status -------------------------------------------------------------------------
 
-    def check_status(self, http: HttpGetter, ids: Sequence[str]) -> StatusResult:
+    def check_status(
+        self,
+        http: HttpGetter,
+        ids: Sequence[str],
+        *,
+        now: datetime,
+        last_status_at: datetime | None,
+    ) -> StatusResult:
+        """Batch status check ("hourly or less often", at most 100 ids per call).
+
+        `now` is the injected clock. `last_status_at` is the start time of the previous status
+        call of any outcome for this source; T17 persists it. Within `MIN_STATUS_INTERVAL_S`
+        the call returns `rate_limited` without any request. Every id that is not explicitly
+        `active` or `closed` stays `unknown`; nothing is closed by absence or by an error.
+        """
         if not ids or len(ids) > STATUS_BATCH_MAX or not all(_ID_RE.match(i) for i in ids):
             raise ValueError("ids must be 1-100 Jobicy numeric ids")
         unknown = dict.fromkeys(ids, "unknown")
+        if last_status_at is not None:
+            since = (now - last_status_at).total_seconds()
+            if since < MIN_STATUS_INTERVAL_S:
+                return StatusResult(
+                    unknown, rate_limited=True, retry_after_s=MIN_STATUS_INTERVAL_S - since
+                )
         try:
             response = http.get(STATUS_URL, params={"ids": ",".join(ids)})
         except SafeHttpError as exc:
             return StatusResult(unknown, error=exc.reason)
         if response.status_code == 429:
-            delay = parse_retry_after(response.headers.get("retry-after"), datetime.now(UTC))
+            delay = parse_retry_after(response.headers.get("retry-after"), now)
             return StatusResult(unknown, deferred=True, retry_after_s=delay, error="http_429")
         if response.status_code != 200:
             return StatusResult(unknown, error=f"http_{response.status_code}")

@@ -83,3 +83,51 @@ source_modules = ["app.worker", "app.queue"]
 # app.approvals does not exist until Phase 3; the contract is active now and bites then.
 forbidden_modules = ["app.approvals"]
 allow_indirect_imports = false
+
+# Review M4 (P1-T15 acceptance 2): a source adapter may import only the shared source
+# contract (`app.sources.adapter`), `app.sources.safe_http`, `app.sources.sanitize`, its own
+# package, the stdlib and third-party libraries. import-linter has no allowlist contract type,
+# so every other top-level app package is listed; ADD NEW TOP-LEVEL PACKAGES HERE when they
+# are created. Negative fixtures: tests/unit/sources/test_import_contracts.py.
+[[tool.importlinter.contracts]]
+id = "sources-jobicy-allowlist"
+name = "Source adapters import only sources.adapter, sources.safe_http and sources.sanitize"
+type = "forbidden"
+source_modules = ["app.sources.jobicy"]
+forbidden_modules = [
+    "app.approvals",
+    "app.audit",
+    "app.cli",
+    "app.email",
+    "app.identity",
+    "app.jobs",
+    "app.main",
+    "app.matching",
+    "app.platform",
+    "app.profile",
+    "app.queue",
+    "app.worker",
+]
+allow_indirect_imports = false
+
+# Review M4: the matching engine is a pure module with zero project imports outside itself.
+[[tool.importlinter.contracts]]
+id = "matching-no-project-imports"
+name = "Matching is pure: app.matching imports nothing else from app"
+type = "forbidden"
+source_modules = ["app.matching"]
+forbidden_modules = [
+    "app.approvals",
+    "app.audit",
+    "app.cli",
+    "app.email",
+    "app.identity",
+    "app.jobs",
+    "app.main",
+    "app.platform",
+    "app.profile",
+    "app.queue",
+    "app.sources",
+    "app.worker",
+]
+allow_indirect_imports = false

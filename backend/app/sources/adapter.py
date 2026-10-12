@@ -252,7 +252,13 @@ def dedup_key(company: str, title: str, work_arrangement: str, countries: Sequen
 
 @dataclass(frozen=True, config=_STRICT)
 class PassResult:
-    """One bounded fetch pass. Items are raw provider dicts, still untrusted."""
+    """One bounded fetch pass.
+
+    WARNING: `items` are the raw provider dicts, still untrusted and still holding raw
+    description HTML (and fields such as logo URLs). T17 must pass each item through the
+    adapter's `normalize()` and must NEVER persist, log or cache `items` themselves
+    (Jobicy storage rule: only the sanitized text and a SHA-256 of the raw HTML are kept).
+    """
 
     outcome: PassOutcome
     items: list[dict[str, Any]] = field(default_factory=list)

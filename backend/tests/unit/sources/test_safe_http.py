@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import gzip
 import socket
+import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 
 import httpx
@@ -455,3 +457,78 @@ def test_default_resolver_uses_getaddrinfo(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
     assert safe_http.system_resolver(HOST, 443) == [PUBLIC_IP, "fe80::1"]
+
+
+# --- review M3: further non-global IPv6 ranges --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "::ffff:0:7f00:1",  # IPv4-translated (::ffff:0:0:0/96) wrapping 127.0.0.1
+        "::ffff:0:808:808",  # IPv4-translated refused even for a public v4
+        "fec0::1",  # deprecated site-local
+        "fec0:1234::abcd",
+        "5f00::1",  # SRv6 SIDs
+        "3fff::1",  # documentation (RFC 9637)
+        "3fff:fff:ffff::1",
+        "2001:20::1",  # ORCHIDv2
+        "2001:2f:ffff::1",
+    ],
+)
+@pytest.mark.sec("SEC-SSRF-12")
+def test_more_non_global_ipv6_ranges_are_refused(address: str) -> None:
+    assert is_allowed_address(address) is False
+
+
+def test_neighbours_of_blocked_ipv6_ranges_stay_allowed() -> None:
+    assert is_allowed_address("2001:4860:4860::8888") is True  # outside 2001::/23
+    assert is_allowed_address("2a00:1450:4001::1") is True
+
+
+# --- review L4: DNS resolution is under the deadline --------------------------------------
+
+
+@pytest.mark.sec("SEC-SSRF-09")
+def test_slow_resolver_hits_total_deadline_fake_clock() -> None:
+    clock = [0.0]
+
+    def slow(host: str, port: int) -> list[str]:
+        clock[0] += 60.0
+        return [PUBLIC_IP]
+
+    client, seen = make_client(
+        resolver=FakeResolver([PUBLIC_IP]),
+        limits=SafeHttpLimits(total_timeout_s=10.0),
+        monotonic=lambda: clock[0],
+    )
+    client._resolver = slow
+    with pytest.raises(SafeHttpError) as exc:
+        client.get(URL)
+    assert reason_of(exc) == "timeout"
+    assert seen == []
+
+
+@pytest.mark.sec("SEC-SSRF-09")
+def test_hanging_resolver_is_abandoned_at_the_deadline() -> None:
+    release = threading.Event()
+
+    def hang(host: str, port: int) -> list[str]:
+        release.wait(5.0)
+        return [PUBLIC_IP]
+
+    client = SafeHttpClient(
+        [HOST],
+        resolver=hang,
+        transport=httpx.MockTransport(ok),
+        limits=SafeHttpLimits(total_timeout_s=0.2),
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(SafeHttpError) as exc:
+            client.get(URL)
+    finally:
+        release.set()
+        client.close()
+    assert reason_of(exc) == "timeout"
+    assert time.monotonic() - started < 2.0

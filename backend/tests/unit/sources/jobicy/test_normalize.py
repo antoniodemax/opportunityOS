@@ -161,6 +161,8 @@ def test_unusable_salary_is_dropped_not_guessed(
         ("Canada, Europe", "unknown", None, "region"),
         ("USA timezones", "unknown", None, "unparseable"),
         ("Mars", "unknown", None, "unparseable"),
+        ("America", "unknown", None, "region"),  # ambiguous: not mapped to US (review L6)
+        ("Americas", "unknown", None, "region"),
         (42, "unknown", None, "unparseable"),
     ],
 )

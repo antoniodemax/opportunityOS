@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
@@ -44,6 +45,9 @@ MAX_TEXT_CHARS = 50_000  # whole tree and plain text (frontend allows 200k; we s
 MAX_TEXT_NODE_CHARS = 20_000  # frontend SAFE_LIMITS.maxTextLength
 MAX_NODES = 5_000  # frontend SAFE_LIMITS.maxNodes
 MAX_DEPTH = 32  # DOM depth kept while parsing; deeper tags are unwrapped
+# strong/emphasis/link nesting kept in the tree; deeper wrappers are unwrapped. Blocks start
+# inlines at depth 1 (list items at 2) in normalizeSafeTree, so 6 stays within its maxDepth 8.
+MAX_INLINE_DEPTH = 6
 MAX_HREF_CHARS = 2_048
 
 _DROP_WITH_CONTENT = frozenset(
@@ -68,20 +72,39 @@ _HEADINGS = {"h1": 3, "h2": 3, "h3": 3, "h4": 4, "h5": 4, "h6": 4}
 _STRONG = frozenset({"strong", "b"})
 _EMPHASIS = frozenset({"em", "i"})
 
-_INVISIBLE = re.compile(r"[​-‏‪-‮⁠-⁤⁦-⁩﻿]")
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _WS = re.compile(r"\s+")
-_HREF_FORBIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f​-‏‪-‮⁦-⁩﻿\\]")
+_HREF_FORBIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\\]")
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
 _URL_EMAIL = re.compile(r"[^/?#&=\s]+(?:@|%40)[A-Za-z0-9\-]+\.[A-Za-z]{2,}", re.IGNORECASE)
+# Messaging deep links that carry a phone number (WhatsApp, Telegram by number).
+_MESSAGING = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:wa\.me/\+?\d{6,15}"
+    r"|api\.whatsapp\.com/send/?\?(?:[^\s#]*&)?phone=(?:\+|%2B)?\d{6,15}"
+    r"|t\.me/(?:\+|%2B)\d{6,15})[^\s<>\"']*",
+    re.IGNORECASE,
+)
+# Calling codes accepted WITHOUT a leading "+" (Kenya and neighbours first, then common ones).
+# "1" (NANP) is left to the North American pattern to avoid matching salaries such as 100000.
+_BARE_CALLING_CODES = (
+    "254|255|256|250|251|252|257|211|233|234|237|27|20|212|971|966|974|"
+    "44|353|49|33|34|39|31|32|41|43|46|47|45|48|351|91|92|880|94|63|62|60|65|66|84|86|81|82|"
+    "61|64|55|52|54|56|57|51|90|972"
+)
 _PHONES = (
-    # International: +CC then 2-6 groups of digits (optionally parenthesised).
-    re.compile(r"(?<![\w+])\+\d{1,3}(?:[ .\-]?\(?\d{1,4}\)?){2,6}(?![\w])"),
+    # International: optional "(", +CC, optional ")", then 2-6 groups of digits.
+    re.compile(r"(?<![\w+(])\(?\+\d{1,3}\)?(?:[ .\-]?\(?\d{1,4}\)?){2,6}(?!\w)"),
     # North American: (555) 123-4567, 555-123-4567, 555.123.4567.
     re.compile(r"(?<![\w(])(?:\(\d{3}\)\s?|\d{3}[ .\-])\d{3}[ .\-]\d{4}(?!\w)"),
-    # National trunk-prefixed: 0712 345 678, 020 7946 0958.
-    re.compile(r"(?<!\w)0\d{2,3}[ .\-]\d{3,4}[ .\-]\d{3,4}(?!\w)"),
+    # National trunk-prefixed: 0712 345 678, 020 7946 0958, 07123 456789, 0712345678.
+    re.compile(r"(?<![\w.,$])0\d{2,4}(?:[ .\-]?\d{2,6}){1,4}(?![\w.,])"),
+    # Bare calling code: 254 712 345 678, 254712345678.
+    re.compile(
+        rf"(?<![\w.,$+\-])(?:{_BARE_CALLING_CODES})"
+        r"(?:\d{7,12}|(?:[ .\-]\d{2,4}){2,5})(?![\w.,])"
+    ),
 )
 EMAIL_PLACEHOLDER = "[email removed]"
 PHONE_PLACEHOLDER = "[phone removed]"
@@ -92,7 +115,12 @@ def _digits(text: str) -> int:
 
 
 def strip_contacts(text: str) -> str:
-    """Replace email addresses and phone numbers (9-15 digits) with placeholders."""
+    """Replace emails, phone numbers (9-15 digits) and messaging links with placeholders.
+
+    NFKC-normalizes first so fullwidth digits and "@" variants are caught.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    text = _MESSAGING.sub(PHONE_PLACEHOLDER, text)
     text = _EMAIL.sub(EMAIL_PLACEHOLDER, text)
     for pattern in _PHONES:
         text = pattern.sub(
@@ -102,6 +130,7 @@ def strip_contacts(text: str) -> str:
 
 
 def _contains_contact(text: str) -> bool:
+    text = unicodedata.normalize("NFKC", text)
     return bool(_URL_EMAIL.search(text)) or strip_contacts(text) != text
 
 
@@ -123,7 +152,7 @@ def safe_href(raw: str) -> str | None:
          if not k.lower().startswith("utm_")]
     )  # fmt: skip
     href = urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, query, ""))
-    if _contains_contact(href):
+    if _contains_contact(raw) or _contains_contact(href):
         return None
     return href
 
@@ -226,13 +255,14 @@ class _Converter:
     def __init__(self, budget: _Budget) -> None:
         self.budget = budget
 
-    def inlines(self, element: _Element, in_link: bool = False) -> list[Node]:
+    def inlines(self, element: _Element, in_link: bool = False, depth: int = 0) -> list[Node]:
         out: list[Node] = []
         for child in element.children:
-            out.extend(self.inline(child, in_link))
+            out.extend(self.inline(child, in_link, depth))
         return out
 
-    def inline(self, node: _Element | str, in_link: bool) -> list[Node]:
+    def inline(self, node: _Element | str, in_link: bool, depth: int = 0) -> list[Node]:
+        """`depth` = number of strong/emphasis/link wrappers already open around `node`."""
         if isinstance(node, str):
             text = strip_contacts(_clean_text(node))
             if not text or not self.budget.take_node():
@@ -243,17 +273,23 @@ class _Converter:
         if tag == "br":
             return [{"type": "line_break"}] if self.budget.take_node() else []
         if tag in _STRONG or tag in _EMPHASIS:
-            children = self.inlines(node, in_link)
+            if depth >= MAX_INLINE_DEPTH:
+                self.budget.truncated = True
+                return self.inlines(node, in_link, depth)  # unwrap: keep the words only
+            children = self.inlines(node, in_link, depth + 1)
             if not children or not self.budget.take_node():
                 return children
             return [{"type": "strong" if tag in _STRONG else "emphasis", "children": children}]
         if tag == "a":
-            children = self.inlines(node, in_link=True)
+            if depth >= MAX_INLINE_DEPTH and not in_link:
+                self.budget.truncated = True
+                return self.inlines(node, True, depth)
+            children = self.inlines(node, True, depth + 1)
             href = safe_href(node.href or "")
             if in_link or href is None or not children or not self.budget.take_node():
                 return children
             return [{"type": "link", "href": href, "rel": LINK_REL, "children": children}]
-        children = self.inlines(node, in_link)
+        children = self.inlines(node, in_link, depth)
         if tag in _BLOCK_CONTAINERS or tag in _HEADINGS or tag in ("li", "ul", "ol"):
             return [{"type": "text", "text": " "}, *children, {"type": "text", "text": " "}]
         return children
@@ -334,7 +370,8 @@ def _trim(inlines: list[Node]) -> list[Node]:
     out: list[Node] = []
     for node in merged:
         if node["type"] == "text":
-            text = _WS.sub(" ", node["text"])
+            # Re-strip after merging: "jane" + "@acme.com" from two DOM text nodes (H1).
+            text = strip_contacts(_WS.sub(" ", node["text"]))
             if out and out[-1]["type"] == "line_break":
                 text = text.lstrip()
             if text:
@@ -351,7 +388,18 @@ def _trim(inlines: list[Node]) -> list[Node]:
         out[0] = {"type": "text", "text": out[0]["text"].lstrip()}
     if out and out[-1]["type"] == "text":
         out[-1] = {"type": "text", "text": out[-1]["text"].rstrip()}
-    return out
+    return _flatten_if_contact(out)
+
+
+def _flatten_if_contact(inlines: list[Node]) -> list[Node]:
+    """A contact split across formatting nodes (jane<b></b>@acme.com, +254 7<b>12</b> 345 678)
+    is invisible per node. Join the block's text; if it still holds a contact, the block loses
+    its formatting and links and becomes one stripped text node (H1)."""
+    joined = _WS.sub(" ", _inline_text(inlines)).strip()
+    stripped = strip_contacts(joined)
+    if stripped == unicodedata.normalize("NFKC", joined):
+        return inlines
+    return [{"type": "text", "text": stripped}] if stripped else []
 
 
 def _inline_text(inlines: list[Node]) -> str:
@@ -392,7 +440,7 @@ def sanitize_html(raw: str) -> SanitizedHtml:
     builder.close()
     budget = _Budget()
     blocks = _Converter(budget).blocks(builder.root)
-    text = tree_to_text(blocks)
+    text = strip_contacts(tree_to_text(blocks))[:MAX_TEXT_CHARS]  # backstop (H1)
     return SanitizedHtml(
         blocks=blocks,
         text=text,

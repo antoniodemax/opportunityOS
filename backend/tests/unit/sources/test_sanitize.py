@@ -296,3 +296,125 @@ def test_to_plain_text_strips_markup_and_contacts() -> None:
     assert to_plain_text("<p>Hi <b>there</b>, mail a@b.io</p><script>x</script>") == (
         "Hi there, mail [email removed]"
     )
+
+
+# --- review H1: contacts split across nodes -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "<p>Mail jane<!-- -->@acme.com today</p>",
+        "<p>Mail jane<span>@</span>acme.com today</p>",
+        "<p>Mail jane@acme<b></b>.com today</p>",
+        "<p>Call +254 7<b>12</b> 345 678 today</p>",
+        "<ul><li>Call +254 7<em>12</em> 345 678</li></ul>",
+        "<h2>Mail jane<i>@acme.com</i></h2>",
+        '<p>Mail <a href="https://ok.example/">jane</a>@acme.com</p>',
+    ],
+)
+def test_contacts_split_across_nodes_are_stripped(raw: str) -> None:
+    result = sanitize_html(raw)
+    serialized = json.dumps(result.blocks)
+    for leaked in ("jane", "acme.com", "712", "345 678"):
+        assert leaked not in serialized, leaked
+        assert leaked not in result.text, leaked
+    assert "removed]" in result.text
+
+
+def test_block_without_split_contact_keeps_its_formatting() -> None:
+    blocks = sanitize_html("<p>We use <b>Python</b> daily</p>").blocks
+    assert {"type": "strong", "children": [{"type": "text", "text": "Python"}]} in blocks[0][
+        "children"
+    ]
+
+
+# --- review M2: contact pattern coverage --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Call 0712345678 now",
+        "Call 254 712 345 678 now",
+        "Call 254712345678 now",
+        "Call 07123 456789 now",
+        "Call " + "".join(chr(0xFF10 + int(d)) for d in "0712345678") + " now",  # fullwidth
+        "Call (+254) 712 345 678 now",
+        "Mail jane" + chr(0xFF20) + "acme.com now",  # fullwidth @
+        "Mail jane" + chr(0xFE6B) + "acme.com now",  # small commercial at
+        "Chat https://wa.me/254712345678 now",
+        "Chat wa.me/254712345678 now",
+        "Chat https://api.whatsapp.com/send?phone=254712345678&text=hi now",
+        "Chat https://t.me/+254712345678 now",
+    ],
+)
+def test_more_contact_forms_are_stripped(text: str) -> None:
+    out = strip_contacts(text)
+    assert out.startswith(("Call [phone removed]", "Mail [email removed]", "Chat [phone removed]"))
+    assert out.endswith(" now")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Founded 1998, hiring for 2026",
+        "Experience 2019-2024",
+        "Salary 200000-250000 KES per year",
+        "Salary 1,200,000 - 1,500,000 KES",
+        "Salary $95000-$120000",
+        "Job ID 1234567890",
+        "Job id 110001 and 120010",
+        "Pay 2,540,000 per year",
+        "Budget 0.5 FTE, 40 hours",
+        "Requisition REQ-2026-00123",
+    ],
+)
+def test_more_non_contact_numbers_are_kept(text: str) -> None:
+    assert strip_contacts(text) == text
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "https://wa.me/254712345678",
+        "https://api.whatsapp.com/send?phone=%2B254712345678",
+        "https://api.whatsapp.com/send?phone=+254712345678",
+        "https://t.me/+254712345678",
+        "https://ok.example/c?mail=jane" + chr(0xFF20) + "acme.com",
+    ],
+)
+def test_messaging_and_contact_links_are_dropped(href: str) -> None:
+    blocks = sanitize_html(f'<p><a href="{href}">chat</a></p>').blocks
+    assert blocks == [{"type": "paragraph", "children": [{"type": "text", "text": "chat"}]}]
+
+
+def test_plain_telegram_channel_link_is_kept() -> None:
+    blocks = sanitize_html('<p><a href="https://t.me/jobicy_channel">news</a></p>').blocks
+    assert blocks[0]["children"][0]["type"] == "link"
+
+
+# --- review L1: inline nesting depth ------------------------------------------------------
+
+
+def _max_inline_depth(inlines: list[dict[str, Any]], depth: int = 0) -> int:
+    deepest = depth
+    for node in inlines:
+        if "children" in node:
+            deepest = max(deepest, _max_inline_depth(node["children"], depth + 1))
+    return deepest
+
+
+def test_inline_nesting_is_capped_and_text_kept() -> None:
+    raw = "<p>" + "<b><i>" * 10 + "deep" + "</i></b>" * 10 + "</p>"
+    result = sanitize_html(raw)
+    assert result.truncated is True
+    assert _max_inline_depth(result.blocks[0]["children"]) <= 6
+    assert result.text == "deep"
+
+
+def test_inline_nesting_at_cap_is_not_truncated() -> None:
+    raw = "<p>" + "<b><i>" * 3 + "ok" + "</i></b>" * 3 + "</p>"
+    result = sanitize_html(raw)
+    assert result.truncated is False
+    assert _max_inline_depth(result.blocks[0]["children"]) == 6

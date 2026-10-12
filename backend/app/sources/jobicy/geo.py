@@ -26,7 +26,7 @@ _WORLDWIDE = frozenset(
 )  # fmt: skip
 _BARE_REMOTE = frozenset({"remote", "fully remote", "100% remote", "remote only"})
 _REGIONS = frozenset(
-    {"europe", "eu", "emea", "apac", "asia", "asia pacific", "latam", "latin america",
+    {"europe", "eu", "emea", "america", "apac", "asia", "asia pacific", "latam", "latin america",
      "americas", "north america", "south america", "central america", "africa",
      "middle east", "mena", "oceania", "nordics", "scandinavia", "dach", "benelux",
      "eastern europe", "western europe", "southeast asia", "caribbean", "cet", "est", "pst"}
@@ -36,7 +36,7 @@ _SPLIT = re.compile(r"\s*(?:,|;|/|\||\band\b|&|\bor\b)\s*", re.IGNORECASE)
 # Name/alias -> ISO 3166-1 alpha-2. Unlisted names stay `unknown` (safe default).
 _COUNTRIES: dict[str, str] = {
     "usa": "US", "us": "US", "u.s.": "US", "u.s.a.": "US", "united states": "US",
-    "united states of america": "US", "america": "US",
+    "united states of america": "US",
     "uk": "GB", "u.k.": "GB", "united kingdom": "GB", "great britain": "GB", "britain": "GB",
     "england": "GB", "scotland": "GB", "wales": "GB", "northern ireland": "GB",
     "canada": "CA", "mexico": "MX", "brazil": "BR", "argentina": "AR", "chile": "CL",

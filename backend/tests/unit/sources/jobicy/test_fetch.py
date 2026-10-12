@@ -248,3 +248,18 @@ def test_adapter_client_factory_is_bound_to_jobicy_only() -> None:
         assert client.allowed_hosts == ALLOWED_HOSTS
     finally:
         client.close()
+
+
+def test_pass_result_documents_that_raw_items_are_never_persisted() -> None:
+    from app.sources.adapter import PassResult as Result
+
+    doc = Result.__doc__ or ""
+    assert "never persist" in doc.lower()
+    assert "T17" in doc
+
+
+def test_fetch_documents_last_pass_at_semantics() -> None:
+    doc = JobicyAdapter.fetch.__doc__ or ""
+    assert "last_pass_at" in doc
+    assert "any outcome" in doc
+    assert "T17" in doc

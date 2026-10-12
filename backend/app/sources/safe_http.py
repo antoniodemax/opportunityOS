@@ -28,6 +28,8 @@ import socket
 import time
 import zlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from urllib.parse import SplitResult, urljoin, urlsplit
 
@@ -52,6 +54,11 @@ _BLOCKED_V6_NETS = (
     ipaddress.IPv6Network("64:ff9b:1::/48"),  # NAT64 local-use prefix
     ipaddress.IPv6Network("::ffff:0:0/96"),  # IPv4-mapped
     ipaddress.IPv6Network("::/96"),  # deprecated IPv4-compatible
+    ipaddress.IPv6Network("::ffff:0:0:0/96"),  # IPv4-translated (RFC 2765)
+    ipaddress.IPv6Network("fec0::/10"),  # deprecated site-local
+    ipaddress.IPv6Network("5f00::/16"),  # SRv6 SIDs (RFC 9602)
+    ipaddress.IPv6Network("3fff::/20"),  # documentation (RFC 9637)
+    ipaddress.IPv6Network("2001:20::/28"),  # ORCHIDv2
 )
 
 
@@ -164,6 +171,8 @@ class SafeHttpClient:
             write=self._limits.read_timeout_s,
             pool=self._limits.connect_timeout_s,
         )
+        # DNS runs in a worker thread so a hanging resolver cannot outlive the deadline (L4).
+        self._dns = ThreadPoolExecutor(max_workers=2, thread_name_prefix="safe-http-dns")
         self._client = httpx.Client(
             transport=transport or httpx.HTTPTransport(verify=True, trust_env=False, retries=0),
             trust_env=False,
@@ -177,6 +186,7 @@ class SafeHttpClient:
 
     def close(self) -> None:
         self._client.close()
+        self._dns.shutdown(wait=False, cancel_futures=True)
 
     def __enter__(self) -> SafeHttpClient:
         return self
@@ -215,11 +225,19 @@ class SafeHttpClient:
         logical = f"https://{host}{path}" + (f"?{parts.query}" if parts.query else "")
         return _Target(host=host, url=logical, parts=parts)
 
-    def _resolve_checked(self, host: str) -> str:
+    def _resolve_checked(self, host: str, deadline: float) -> str:
+        remaining = deadline - self._monotonic()
+        if remaining <= 0:
+            raise SafeHttpError("timeout", "total deadline exceeded")
+        future = self._dns.submit(self._resolver, host, 443)
         try:
-            addresses = list(self._resolver(host, 443))
+            addresses = list(future.result(timeout=remaining))
+        except FutureTimeout as exc:
+            future.cancel()
+            raise SafeHttpError("timeout", "dns") from exc
         except OSError as exc:
             raise SafeHttpError("dns_failed", host) from exc
+        self._check_deadline(deadline)
         if not addresses:
             raise SafeHttpError("dns_failed", host)
         # Refuse the whole answer if ANY address is blocked (no "pick the good one").
@@ -239,7 +257,7 @@ class SafeHttpClient:
         redirects = 0
         while True:
             self._check_deadline(deadline)
-            ip = self._resolve_checked(target.host)
+            ip = self._resolve_checked(target.host, deadline)
             status, headers, body = self._send_once(target, ip, deadline)
             if status not in _REDIRECT_STATUSES:
                 return SafeResponse(status, headers, body, target.url)
