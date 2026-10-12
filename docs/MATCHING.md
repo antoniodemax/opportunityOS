@@ -9,6 +9,11 @@ Status: draft from P1-T20 (pure module only). The planning-agent should review t
 
 ## Inputs
 - Profile: only facts with source `user_entered` or `confirmed_from_extraction` are used. `resume_extracted` drafts are ignored (FR-PROF-3.2).
+- **Wiring requirement (T20 service, review L7).** The pure module enforces provenance only for skills, because only `Skill` carries a source. The T20 wiring (`jobs/matching_service.py`) must build the whole `ProfileSnapshot` from confirmed facts only, through the single `confirmed_facts(scope)` read path, and that covers every field: seniority, role preferences, arrangements, salary, countries, relocation, sponsorship need and languages. A test in that task must prove no unconfirmed value reaches `match()`.
+- Fail closed on bad values (review M1):
+  - `NormalizedJob.work_arrangement` and `sponsorship_status`, and the profile's `work_arrangements`, are coerced in `__post_init__`. Any value outside the enum becomes `unknown`; an unrecognised sponsorship value is never read as `unavailable`.
+  - The eligibility rules also branch explicitly on every value and send anything unrecognised to `unknown`, so a value forced past the constructor still can't reach `eligible`.
+  - Country codes must be two ASCII letters. An invalid current country is treated exactly like a missing one (review L9). An invalid code in a job's country list makes location `unknown`.
 - Job: the matching-relevant fields of `jobs` (DATABASE_SCHEMA 5.3), plus an optional list of structured skill tags and stated required languages.
 - The module is pure: it does no DB, network or clock access and imports nothing else from the project.
 
@@ -17,7 +22,7 @@ Each component has a value from 0 to 100 and reports its weight, the matched and
 
 | Component | Weight | Rule |
 |---|---|---|
-| skills | 40 | If the job lists skill tags: matched / listed. Otherwise: the user's skills that appear as whole terms in the title or description, scored as `min(mentions, 5) / 5`. Matching is case-insensitive and keeps terms like C++ and .NET intact, so "Go" does not match "Google". Not scored if the profile has no confirmed skills. |
+| skills | 40 | If the job lists skill tags: matched / listed. Otherwise: the user's skills that appear as whole terms in the title or description, scored as `min(mentions, 5) / 5`. Matching is case-insensitive and keeps terms like C++ and .NET intact, so "Go" does not match "Google". Free-text search uses only skills of 3 or more characters, or skills containing a symbol (C#, F#). Short plain words such as Go, R and C collide with ordinary English ("Ready to go! R&D team. Plan C."), so they count only against structured tags (review L3). If none of the user's skills are searchable, the component is not scored. Not scored if the profile has no confirmed skills. |
 | seniority | 15 | Ladder: intern < junior < mid < senior < lead < principal < executive. Common synonyms are mapped: entry/jr = junior, sr = senior, staff = lead, director = executive. Same level scores 100, one level apart 50, further apart 0. Not scored if either side is missing or the job's wording isn't recognised. |
 | role | 20 | A preference that appears as a phrase in the title scores 100. A preference that shares a word with the title scores 50. Otherwise 0. |
 | arrangement | 15 | The job's arrangement is among the user's accepted ones: 100. The job is `remote_region_unstated` and the user accepts a remote arrangement: 50. Otherwise 0. Not scored when the job's arrangement is `unknown`. |
@@ -47,6 +52,7 @@ Constraint statuses are `eligible`, `ineligible`, `unknown` and `not_applicable`
 - `worldwide_remote` is eligible for any profile.
 - `remote_region_unstated` and `unknown` are always `unknown`.
 - `country_remote` compares the stated country list with the user's current country. If the list is empty, the result is `unknown`.
+- Any arrangement outside the taxonomy is `unknown`.
 - `onsite` and `hybrid` compare the countries of the job's locations with the user's current country. If no country is known, the result is `unknown`.
 - If the user's current country is on the list, the result is `eligible`.
 - A user who sets relocation to `yes` and whose target countries include a listed country is also `eligible`. With relocation `yes` and target countries that don't include one, the result is `ineligible`. With relocation `yes` and no target countries, it is `unknown`.
@@ -66,6 +72,19 @@ Constraint statuses are `eligible`, `ineligible`, `unknown` and `not_applicable`
 - Present only when the posting states required languages.
 - If the user lists no languages, the result is `unknown`.
 - If every required language is in the user's list, `eligible`. Otherwise `ineligible`.
+
+## Decision note: `not_applicable` (pending sign-off)
+Proposed amendment, recorded here for the planning-agent and owner. The PRD and DECISIONS updates are owned by the coordinator.
+- **What:** the eligibility constraint statuses gain `not_applicable`. Today it is used only when the sponsorship constraint doesn't apply because the user stated `sponsorship_needed = 'no'`. It is ignored when computing overall, and it is never itself an overall value.
+- **Amends:**
+  - PRD FR-MATCH-3.2, which lists the constraint statuses as eligible, ineligible and unknown.
+  - IMPLEMENTATION_PLAN P1-T20 acceptance item 3, which lists `eligible|ineligible|unknown`.
+  - API_SPEC 6.2's eligibility object.
+- **Why:** under a literal reading, every Jobicy job (sponsorship always `unstated`) would be overall `unknown` for every user, including users who need no sponsorship.
+- **Unchanged:**
+  - FR-MATCH-5.2a holds for users who answer `yes` or `unsure`.
+  - A missing answer is still `unknown`, so missing data is never eligible.
+- **Status:** PROPOSED. Implemented in `fit-1`, pending planning-agent and owner sign-off. If it is rejected, revert it before any `match_results` row is stored; otherwise it needs a version bump.
 
 ## Versioning
 - Every result carries `algo_version = "fit-1"`, which is stored in `match_results` (FR-MATCH-1.3).

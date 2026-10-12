@@ -59,6 +59,34 @@ class FactSource(StrEnum):
 CONFIRMED_SOURCES = frozenset({FactSource.USER_ENTERED, FactSource.CONFIRMED_FROM_EXTRACTION})
 
 
+def coerce_arrangement(value: object) -> WorkArrangement:
+    """Fail closed: any value outside the taxonomy becomes ``unknown``."""
+    if not isinstance(value, str):
+        return WorkArrangement.UNKNOWN
+    try:
+        return WorkArrangement(value)
+    except ValueError:
+        return WorkArrangement.UNKNOWN
+
+
+def coerce_sponsorship(value: object) -> SponsorshipStatus:
+    """Fail closed: any unrecognised status becomes ``unknown`` (never ``unavailable``)."""
+    if not isinstance(value, str):
+        return SponsorshipStatus.UNKNOWN
+    try:
+        return SponsorshipStatus(value)
+    except ValueError:
+        return SponsorshipStatus.UNKNOWN
+
+
+def alpha2(value: str | None) -> str | None:
+    """Upper-cased ISO 3166-1 alpha-2 shape (two ASCII letters), else None."""
+    if value is None:
+        return None
+    code = value.strip().upper()
+    return code if len(code) == 2 and code.isascii() and code.isalpha() else None
+
+
 @dataclass(frozen=True, slots=True)
 class Evidence:
     """Where a value came from: a field name, optionally a verbatim quote and its span."""
@@ -100,6 +128,10 @@ class ProfileSnapshot:
     sponsorship_needed: str | None = None  # 'yes' | 'no' | 'unsure'
     languages: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        coerced = tuple(coerce_arrangement(a) for a in self.work_arrangements)
+        object.__setattr__(self, "work_arrangements", coerced)
+
 
 @dataclass(frozen=True, slots=True)
 class JobLocation:
@@ -125,6 +157,10 @@ class NormalizedJob:
     sponsorship_evidence_quote: str | None = None
     sponsorship_evidence_url: str | None = None
     required_languages: tuple[str, ...] = ()  # only when the posting states them
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "work_arrangement", coerce_arrangement(self.work_arrangement))
+        object.__setattr__(self, "sponsorship_status", coerce_sponsorship(self.sponsorship_status))
 
 
 @dataclass(frozen=True, slots=True)

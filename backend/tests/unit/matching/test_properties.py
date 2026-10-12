@@ -331,3 +331,47 @@ def test_input_order_never_changes_the_output(
         required_languages=shuffled(job.required_languages),
     )
     assert match(p2, j2).canonical_json() == match(profile, job).canonical_json()
+
+
+VALID_ARRANGEMENTS = {a.value for a in WorkArrangement}
+VALID_SPONSORSHIP = {s.value for s in SponsorshipStatus}
+
+
+@FAST
+@given(profiles(), jobs(), st.text(max_size=20), st.text(max_size=20))
+def test_unrecognised_values_are_never_eligible(
+    profile: ProfileSnapshot, job: NormalizedJob, arrangement: str, sponsorship: str
+) -> None:
+    def statuses(j: NormalizedJob) -> dict[str, ConstraintStatus]:
+        return {c.name: c.status for c in evaluate_eligibility(profile, j).constraints}
+
+    # Through the constructor (coerced in __post_init__).
+    built = dataclasses.replace(job, work_arrangement=arrangement, sponsorship_status=sponsorship)
+    if arrangement not in VALID_ARRANGEMENTS:
+        assert built.work_arrangement == WorkArrangement.UNKNOWN
+        assert statuses(built)["location"] != E
+    if sponsorship not in VALID_SPONSORSHIP:
+        assert built.sponsorship_status == SponsorshipStatus.UNKNOWN
+        assert statuses(built)["sponsorship"] != E
+    # Forced past the constructor: the rules themselves still fail closed.
+    forced = dataclasses.replace(job)
+    object.__setattr__(forced, "work_arrangement", arrangement)
+    object.__setattr__(forced, "sponsorship_status", sponsorship)
+    if arrangement not in VALID_ARRANGEMENTS:
+        assert statuses(forced)["location"] != E
+    if sponsorship not in VALID_SPONSORSHIP:
+        assert statuses(forced)["sponsorship"] != E
+
+
+@FAST
+@given(profiles(), jobs(), st.text(max_size=4))
+def test_invalid_current_country_is_never_ineligible_or_eligible_by_itself(
+    profile: ProfileSnapshot, job: NormalizedJob, bad: str
+) -> None:
+    if len(bad) == 2 and bad.isascii() and bad.isalpha():
+        return
+    p = dataclasses.replace(profile, current_country=bad)
+    p_none = dataclasses.replace(profile, current_country=None)
+    loc = {c.name: c.status for c in evaluate_eligibility(p, job).constraints}["location"]
+    ref = {c.name: c.status for c in evaluate_eligibility(p_none, job).constraints}["location"]
+    assert loc == ref  # an invalid code is treated exactly like a missing one

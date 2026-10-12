@@ -5198,6 +5198,308 @@
       }
     },
     {
+      "id": "short-common-words-not-matched",
+      "profile": {
+        "skills": [
+          "Go",
+          "R",
+          "C"
+        ]
+      },
+      "job": {
+        "title": "Analyst",
+        "description_text": "Ready to go! R&D team. Plan C."
+      },
+      "expected": {
+        "algo_version": "fit-1",
+        "fit": {
+          "score": null,
+          "high_fit": false,
+          "high_fit_threshold": "70",
+          "scored_components": [],
+          "components": [
+            {
+              "name": "skills",
+              "weight": 40,
+              "scored": false,
+              "value": null,
+              "matched": [],
+              "missing": [],
+              "evidence": [],
+              "note": "job lists no structured skills and your skills are too short to search"
+            },
+            {
+              "name": "seniority",
+              "weight": 15,
+              "scored": false,
+              "value": null,
+              "matched": [],
+              "missing": [],
+              "evidence": [],
+              "note": "profile states no seniority"
+            },
+            {
+              "name": "role",
+              "weight": 20,
+              "scored": false,
+              "value": null,
+              "matched": [],
+              "missing": [],
+              "evidence": [],
+              "note": "no role preferences in profile"
+            },
+            {
+              "name": "arrangement",
+              "weight": 15,
+              "scored": false,
+              "value": null,
+              "matched": [],
+              "missing": [],
+              "evidence": [],
+              "note": "no accepted work arrangements in profile"
+            },
+            {
+              "name": "salary",
+              "weight": 10,
+              "scored": false,
+              "value": null,
+              "matched": [],
+              "missing": [],
+              "evidence": [],
+              "note": "profile states no minimum salary"
+            }
+          ]
+        },
+        "eligibility": {
+          "overall": "unknown",
+          "constraints": [
+            {
+              "name": "location",
+              "status": "unknown",
+              "evidence": [
+                {
+                  "source": "work_arrangement",
+                  "quote": "unknown",
+                  "span": null,
+                  "url": null
+                }
+              ],
+              "note": "work arrangement unknown"
+            },
+            {
+              "name": "sponsorship",
+              "status": "unknown",
+              "evidence": [],
+              "note": "your sponsorship need is not stated"
+            }
+          ]
+        },
+        "high_fit_ineligible": false
+      }
+    },
+    {
+      "id": "invalid-current-country",
+      "profile": {
+        "skills": [
+          "Python",
+          "SQL",
+          "Docker"
+        ],
+        "seniority": "senior",
+        "role_preferences": [
+          "backend engineer"
+        ],
+        "work_arrangements": [
+          "country_remote"
+        ],
+        "salary": {
+          "min": 100000,
+          "currency": "USD",
+          "period": "year"
+        },
+        "current_country": "USA",
+        "sponsorship_needed": "no",
+        "languages": [
+          "english"
+        ]
+      },
+      "job": {
+        "title": "Senior Backend Engineer",
+        "skills": [
+          "python",
+          "sql",
+          "kubernetes"
+        ],
+        "seniority": "Senior",
+        "work_arrangement": "country_remote",
+        "arrangement_evidence": {
+          "source": "location",
+          "quote": "USA, Canada"
+        },
+        "country_restrictions": [
+          "US",
+          "CA"
+        ],
+        "salary": {
+          "min": 90000,
+          "max": 120000,
+          "currency": "USD",
+          "period": "year"
+        },
+        "sponsorship_status": "unavailable",
+        "sponsorship_evidence_quote": "We are unable to sponsor visas.",
+        "sponsorship_evidence_url": "https://example.com/jobs/1"
+      },
+      "expected": {
+        "algo_version": "fit-1",
+        "fit": {
+          "score": "86.7",
+          "high_fit": true,
+          "high_fit_threshold": "70",
+          "scored_components": [
+            "skills",
+            "seniority",
+            "role",
+            "arrangement",
+            "salary"
+          ],
+          "components": [
+            {
+              "name": "skills",
+              "weight": 40,
+              "scored": true,
+              "value": "66.7",
+              "matched": [
+                "python",
+                "sql"
+              ],
+              "missing": [
+                "kubernetes"
+              ],
+              "evidence": [
+                {
+                  "source": "job.skills",
+                  "quote": "python",
+                  "span": null,
+                  "url": null
+                },
+                {
+                  "source": "job.skills",
+                  "quote": "sql",
+                  "span": null,
+                  "url": null
+                }
+              ],
+              "note": "share of the job's listed skills found in your confirmed skills"
+            },
+            {
+              "name": "seniority",
+              "weight": 15,
+              "scored": true,
+              "value": "100.0",
+              "matched": [],
+              "missing": [],
+              "evidence": [
+                {
+                  "source": "seniority",
+                  "quote": "Senior",
+                  "span": null,
+                  "url": null
+                }
+              ],
+              "note": "0 level(s) apart"
+            },
+            {
+              "name": "role",
+              "weight": 20,
+              "scored": true,
+              "value": "100.0",
+              "matched": [
+                "backend engineer"
+              ],
+              "missing": [],
+              "evidence": [
+                {
+                  "source": "title",
+                  "quote": "Senior Backend Engineer",
+                  "span": null,
+                  "url": null
+                }
+              ],
+              "note": ""
+            },
+            {
+              "name": "arrangement",
+              "weight": 15,
+              "scored": true,
+              "value": "100.0",
+              "matched": [
+                "country_remote"
+              ],
+              "missing": [],
+              "evidence": [
+                {
+                  "source": "location",
+                  "quote": "USA, Canada",
+                  "span": null,
+                  "url": null
+                }
+              ],
+              "note": ""
+            },
+            {
+              "name": "salary",
+              "weight": 10,
+              "scored": true,
+              "value": "100.0",
+              "matched": [],
+              "missing": [],
+              "evidence": [
+                {
+                  "source": "salary",
+                  "quote": "120000 USD per year",
+                  "span": null,
+                  "url": null
+                }
+              ],
+              "note": ""
+            }
+          ]
+        },
+        "eligibility": {
+          "overall": "unknown",
+          "constraints": [
+            {
+              "name": "location",
+              "status": "unknown",
+              "evidence": [
+                {
+                  "source": "location",
+                  "quote": "USA, Canada",
+                  "span": null,
+                  "url": null
+                },
+                {
+                  "source": "country_restrictions",
+                  "quote": "CA, US",
+                  "span": null,
+                  "url": null
+                }
+              ],
+              "note": "your current country is not stated"
+            },
+            {
+              "name": "sponsorship",
+              "status": "not_applicable",
+              "evidence": [],
+              "note": "you stated you need no sponsorship"
+            }
+          ]
+        },
+        "high_fit_ineligible": false
+      }
+    },
+    {
       "id": "high-fit-ineligible",
       "profile": {
         "skills": [

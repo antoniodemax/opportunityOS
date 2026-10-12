@@ -241,3 +241,22 @@ def test_output_is_labelled_fit_and_never_a_probability() -> None:
     assert "fit" in data
     for word in ("probability", "likelihood", "chance"):
         assert word not in blob
+
+
+def test_short_common_words_never_match_in_posting_text() -> None:
+    job = _job(skills=(), description_text="Ready to go! R&D team. Plan C.")
+    profile = ProfileSnapshot(skills=(Skill("Go"), Skill("R"), Skill("C")))
+    comp = _comp(compute_fit(profile, job), "skills")
+    assert comp.scored is False
+    assert comp.value is None
+
+
+def test_short_skills_still_count_against_structured_tags_and_symbols_in_text() -> None:
+    tagged = _job(skills=("go", "r"))
+    profile = ProfileSnapshot(skills=(Skill("Go"), Skill("R")))
+    assert _comp(compute_fit(profile, tagged), "skills").value == Decimal("100.0")
+    text = _job(skills=(), description_text="Our backend is C# and F#.")
+    sharp = ProfileSnapshot(skills=(Skill("C#"), Skill("Go")))
+    comp = _comp(compute_fit(sharp, text), "skills")
+    assert comp.matched == ("c#",)
+    assert comp.value == Decimal("20.0")

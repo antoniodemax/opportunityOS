@@ -120,3 +120,11 @@ def test_no_sponsorship_needed_jobicy_style_vector_is_overall_eligible() -> None
     assert v["job"]["work_arrangement"] == "worldwide_remote"
     assert v["job"].get("sponsorship_status", "unstated") == "unstated"
     assert v["expected"]["eligibility"]["overall"] == "eligible"
+
+
+def test_short_common_words_vector_does_not_score_skills() -> None:
+    (v,) = [v for v in _load()["vectors"] if v["id"] == "short-common-words-not-matched"]
+    assert v["job"]["description_text"] == "Ready to go! R&D team. Plan C."
+    (skills,) = [c for c in v["expected"]["fit"]["components"] if c["name"] == "skills"]
+    assert skills["scored"] is False
+    assert skills["value"] is None

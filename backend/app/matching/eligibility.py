@@ -36,6 +36,7 @@ from app.matching.types import (
     ProfileSnapshot,
     SponsorshipStatus,
     WorkArrangement,
+    alpha2,
 )
 
 ELIGIBLE = ConstraintStatus.ELIGIBLE
@@ -44,8 +45,18 @@ UNKNOWN = ConstraintStatus.UNKNOWN
 NOT_APPLICABLE = ConstraintStatus.NOT_APPLICABLE
 
 
-def _codes(values: tuple[str, ...] | list[str]) -> list[str]:
-    return sorted({v.strip().upper() for v in values if v and v.strip()})
+def _codes(values: tuple[str, ...] | list[str]) -> list[str] | None:
+    """Sorted distinct alpha-2 codes; None if any non-blank value is not a valid code, so an
+    unrecognised country can never be silently dropped into an ``ineligible``."""
+    codes: set[str] = set()
+    for v in values:
+        if not v or not v.strip():
+            continue
+        code = alpha2(v)
+        if code is None:
+            return None
+        codes.add(code)
+    return sorted(codes)
 
 
 def _country_rule(
@@ -55,16 +66,23 @@ def _country_rule(
     *,
     residence_based: bool,
 ) -> Constraint:
-    """``residence_based`` (country-restricted remote): a known current country outside the
-    list is ineligible unless relocation is stated as yes/conditional. For on-site/hybrid an
-    unstated relocation stays unknown, since moving is inherent to taking such a job."""
+    """Compare a job's country list with the profile.
+
+    In list: eligible. Relocation ``yes``: eligible if a target country is listed, ineligible
+    if valid targets exist and none is listed, unknown if no targets (or any target code is
+    invalid). Relocation ``conditional``: always unknown. Relocation ``no`` with a known
+    current country: ineligible. Relocation unstated with a known current country: ineligible
+    when ``residence_based`` (country-restricted remote), unknown for on-site/hybrid, since
+    moving is inherent to taking such a job. An invalid current country (not alpha-2) is
+    treated exactly like a missing one.
+    """
     joined = ", ".join(countries)
-    current = (profile.current_country or "").strip().upper() or None
+    current = alpha2(profile.current_country)
     if current is not None and current in countries:
         return Constraint("location", ELIGIBLE, evidence, f"you are based in {current}")
-    targets = set(_codes(profile.target_countries))
+    targets = _codes(profile.target_countries)
     if profile.relocation == "yes":
-        if targets & set(countries):
+        if targets and set(targets) & set(countries):
             return Constraint("location", ELIGIBLE, evidence, f"open to relocating to {joined}")
         if targets:
             return Constraint(
@@ -82,7 +100,7 @@ def _country_rule(
 
 def _location(profile: ProfileSnapshot, job: NormalizedJob) -> Constraint:
     arr = job.work_arrangement
-    arr_ev = job.arrangement_evidence or Evidence(source="work_arrangement", quote=arr.value)
+    arr_ev = job.arrangement_evidence or Evidence(source="work_arrangement", quote=str(arr))
     if arr == WorkArrangement.WORLDWIDE_REMOTE:
         return Constraint("location", ELIGIBLE, (arr_ev,), "worldwide remote")
     if arr == WorkArrangement.UNKNOWN:
@@ -91,6 +109,8 @@ def _location(profile: ProfileSnapshot, job: NormalizedJob) -> Constraint:
         return Constraint("location", UNKNOWN, (arr_ev,), "remote, region unstated")
     if arr == WorkArrangement.COUNTRY_REMOTE:
         countries = _codes(job.country_restrictions)
+        if countries is None:
+            return Constraint("location", UNKNOWN, (arr_ev,), "unrecognised country code")
         if not countries:
             return Constraint("location", UNKNOWN, (arr_ev,), "allowed countries not stated")
         ev: tuple[Evidence, ...] = (
@@ -98,16 +118,19 @@ def _location(profile: ProfileSnapshot, job: NormalizedJob) -> Constraint:
             Evidence(source="country_restrictions", quote=", ".join(countries)),
         )
         return _country_rule(profile, countries, ev, residence_based=True)
-    # on-site or hybrid
+    if arr not in (WorkArrangement.HYBRID, WorkArrangement.ONSITE):
+        return Constraint("location", UNKNOWN, (arr_ev,), "unrecognised work arrangement")
     located = sorted(
         (loc for loc in job.locations if loc.country_code and loc.country_code.strip()),
         key=lambda loc: (loc.raw, loc.country_code or ""),
     )
-    countries = _codes([loc.country_code or "" for loc in located])
-    if not countries:
+    job_countries = _codes([loc.country_code or "" for loc in located])
+    if job_countries is None:
+        return Constraint("location", UNKNOWN, (arr_ev,), "unrecognised country code")
+    if not job_countries:
         return Constraint("location", UNKNOWN, (arr_ev,), "job country not stated")
     ev = (arr_ev, *(Evidence(source="locations", quote=loc.raw) for loc in located))
-    return _country_rule(profile, countries, ev, residence_based=False)
+    return _country_rule(profile, job_countries, ev, residence_based=False)
 
 
 def _sponsorship(profile: ProfileSnapshot, job: NormalizedJob) -> Constraint:
@@ -119,7 +142,8 @@ def _sponsorship(profile: ProfileSnapshot, job: NormalizedJob) -> Constraint:
     status = job.sponsorship_status
     if status == SponsorshipStatus.UNSTATED:
         return Constraint("sponsorship", UNKNOWN, (), "the posting does not mention sponsorship")
-    if status == SponsorshipStatus.UNKNOWN:
+    if status not in (SponsorshipStatus.AVAILABLE, SponsorshipStatus.UNAVAILABLE):
+        # SponsorshipStatus.UNKNOWN and anything unrecognised: never read as unavailable.
         return Constraint("sponsorship", UNKNOWN, (), "the posting is ambiguous about sponsorship")
     quote = job.sponsorship_evidence_quote
     url = job.sponsorship_evidence_url

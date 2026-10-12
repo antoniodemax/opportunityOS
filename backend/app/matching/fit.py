@@ -51,6 +51,7 @@ WEIGHTS: dict[str, int] = {
     "salary": 10,
 }
 SKILL_MENTION_SATURATION = 5
+MIN_TEXT_SKILL_LENGTH = 3
 
 SENIORITY_LADDER: dict[str, int] = {
     "intern": 0,
@@ -91,6 +92,12 @@ def is_high_fit(score: Decimal | None) -> bool:
 
 def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+def text_matchable(skill: str) -> bool:
+    """Free-text matching skips short plain words (Go, R, C) that collide with ordinary
+    English; they still count against structured job tags. Symbols (C#, F#) are distinctive."""
+    return len(skill) >= MIN_TEXT_SKILL_LENGTH or not skill.isalnum()
 
 
 def term_pattern(term: str) -> re.Pattern[str]:
@@ -142,9 +149,17 @@ def _skills(profile: ProfileSnapshot, job: NormalizedJob) -> tuple[Component, Fr
             evidence=ev,
             note="share of the job's listed skills found in your confirmed skills",
         )
+    searchable = [s for s in mine if text_matchable(s)]
+    if not searchable:
+        return (
+            _not_scored(
+                "skills", "job lists no structured skills and your skills are too short to search"
+            ),
+            None,
+        )
     found: list[str] = []
     evidence: list[Evidence] = []
-    for skill in mine:
+    for skill in searchable:
         for field, text in (("title", job.title), ("description", job.description_text or "")):
             hit = term_pattern(skill).search(text)
             if hit:
@@ -212,20 +227,20 @@ def _role(profile: ProfileSnapshot, job: NormalizedJob) -> tuple[Component, Frac
 
 
 def _arrangement(profile: ProfileSnapshot, job: NormalizedJob) -> tuple[Component, Fraction | None]:
-    prefs = sorted(set(profile.work_arrangements))
+    prefs = sorted(set(profile.work_arrangements) - {WorkArrangement.UNKNOWN})
     if not prefs:
         return _not_scored("arrangement", "no accepted work arrangements in profile"), None
     arr = job.work_arrangement
     if arr == WorkArrangement.UNKNOWN:
         return _not_scored("arrangement", "job work arrangement unknown"), None
-    ev = (job.arrangement_evidence or Evidence(source="work_arrangement", quote=arr.value),)
+    ev = (job.arrangement_evidence or Evidence(source="work_arrangement", quote=str(arr)),)
     if arr in prefs:
-        return _scored("arrangement", _HUNDRED, matched=(arr.value,), evidence=ev)
+        return _scored("arrangement", _HUNDRED, matched=(str(arr),), evidence=ev)
     if arr == WorkArrangement.REMOTE_REGION_UNSTATED and _REMOTE_PREFS & set(prefs):
         return _scored(
             "arrangement", Fraction(50), evidence=ev, note="remote, but the region is not stated"
         )
-    return _scored("arrangement", Fraction(0), missing=tuple(p.value for p in prefs), evidence=ev)
+    return _scored("arrangement", Fraction(0), missing=tuple(str(p) for p in prefs), evidence=ev)
 
 
 def _salary(profile: ProfileSnapshot, job: NormalizedJob) -> tuple[Component, Fraction | None]:

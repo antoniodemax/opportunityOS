@@ -214,3 +214,40 @@ def test_high_fit_ineligible_is_flagged_and_eligibility_always_beside_fit() -> N
     assert data["eligibility"]["overall"] == "ineligible"
     failing = [c for c in data["eligibility"]["constraints"] if c["status"] == "ineligible"]
     assert [c["name"] for c in failing] == ["location"]
+
+
+@pytest.mark.parametrize("bad", ["XX1", "USA", "", "  ", "k", "1A", "ké"])
+def test_invalid_current_country_is_unknown_not_ineligible(bad: str) -> None:
+    job = _job(work_arrangement=CR, country_restrictions=("US",))
+    assert _status(ProfileSnapshot(current_country=bad), job, "location") == U
+    onsite = _job(work_arrangement=ON, locations=BERLIN)
+    assert _status(ProfileSnapshot(current_country=bad, relocation="no"), onsite, "location") == U
+
+
+def test_unrecognised_job_country_code_is_unknown() -> None:
+    job = _job(work_arrangement=CR, country_restrictions=("US", "Kenya"))
+    assert _status(ProfileSnapshot(current_country="KE"), job, "location") == U
+
+
+def test_unrecognised_enum_values_are_coerced_to_unknown() -> None:
+    job = _job(work_arrangement="remote_everywhere", sponsorship_status="maybe")
+    assert job.work_arrangement == WorkArrangement.UNKNOWN
+    assert job.sponsorship_status == SponsorshipStatus.UNKNOWN
+    assert _status(ProfileSnapshot(current_country="US"), job, "location") == U
+    assert _status(ProfileSnapshot(sponsorship_needed="yes"), job, "sponsorship") == U
+    # Valid strings are coerced to the enum, not rejected.
+    assert _job(work_arrangement="hybrid").work_arrangement is WorkArrangement.HYBRID
+    profile = ProfileSnapshot(work_arrangements=("onsite", "bogus"))  # type: ignore[arg-type]
+    assert profile.work_arrangements == (WorkArrangement.ONSITE, WorkArrangement.UNKNOWN)
+
+
+def test_bypassed_coercion_still_fails_closed() -> None:
+    """Defence in depth: even a raw string forced past __post_init__ never reaches eligible."""
+    job = _job()
+    object.__setattr__(job, "work_arrangement", "teleport")
+    object.__setattr__(job, "sponsorship_status", "maybe")
+    object.__setattr__(job, "sponsorship_evidence_quote", QUOTE)
+    object.__setattr__(job, "sponsorship_evidence_url", URL)
+    profile = ProfileSnapshot(current_country="US", sponsorship_needed="yes")
+    assert _status(profile, job, "location") == U
+    assert _status(profile, job, "sponsorship") == U
