@@ -25,7 +25,7 @@ import json
 import math
 import random
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -259,8 +259,12 @@ class JobicyAdapter:
         now: datetime,
         last_pass_at: datetime | None,
         consecutive_deferrals: int = 0,
+        on_page: Callable[[], None] | None = None,
     ) -> PassResult:
         """One bounded pass over the cursor pages.
+
+        `on_page` (review M4) is called after every page response so the worker can beat its
+        heartbeat during a long pass; it must not raise.
 
         `now` is the injected clock (the adapter never reads the wall clock). `last_pass_at`
         is the START time of the last ATTEMPTED pass of any outcome (complete, partial,
@@ -273,7 +277,7 @@ class JobicyAdapter:
             if since < MIN_PASS_INTERVAL_S:
                 return PassResult("rate_limited", retry_after_s=MIN_PASS_INTERVAL_S - since)
 
-        items: list[dict[str, Any]] = []
+        items: list[Any] = []
         statuses: list[int] = []
         cursor: str | None = None
         seen_cursors: set[str] = set()
@@ -298,6 +302,8 @@ class JobicyAdapter:
                 return done("failed", error=exc.reason)
             pages += 1
             statuses.append(response.status_code)
+            if on_page is not None:
+                on_page()
 
             if response.status_code == 429:
                 delay = parse_retry_after(response.headers.get("retry-after"), now)

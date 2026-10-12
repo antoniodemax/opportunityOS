@@ -13,6 +13,7 @@ import argparse
 import logging
 import signal
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
 
@@ -53,7 +54,9 @@ def email_sender(settings: Settings) -> EmailSender:
     return OutboxSender(settings.app_env)  # refuses outside development/test
 
 
-def ingestion_task(factory: sessionmaker[Session]) -> ScheduledTask:
+def ingestion_task(
+    factory: sessionmaker[Session], heartbeat: Callable[[], None] | None = None
+) -> ScheduledTask:
     """P1-T17: ingestion on the inline schedule. Only sources the register has ENABLED are
     fetched (DB CHECK: complete entry + owner approval); Jobicy is seeded disabled (D-001)."""
     from app.sources.ingest import INGEST_CHECK_INTERVAL_S, Ingestor
@@ -62,7 +65,7 @@ def ingestion_task(factory: sessionmaker[Session]) -> ScheduledTask:
     def http_factory(adapter_key: str, allowed_hosts: frozenset[str]) -> SafeHttpClient:
         return SafeHttpClient(allowed_hosts)
 
-    ingestor = Ingestor(factory, http_factory)
+    ingestor = Ingestor(factory, http_factory, heartbeat=heartbeat)
     return ScheduledTask("ingest_sources", INGEST_CHECK_INTERVAL_S, ingestor.run_due)
 
 
@@ -90,8 +93,9 @@ def main(argv: list[str] | None = None) -> int:
         batch_size=args.batch,
         poll_interval=args.poll_interval,
         heartbeat=args.heartbeat_file,
-        scheduled=[ingestion_task(session_factory(engine))],
     )
+    # Review M4: ingestion beats the worker heartbeat between pages and every 100 items.
+    worker.scheduled = (ingestion_task(session_factory(engine), worker.beat),)
 
     def _stop(signum: int, _frame: FrameType | None) -> None:
         log_event(logger, logging.INFO, "worker.stop_requested")

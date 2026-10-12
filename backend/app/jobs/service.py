@@ -115,7 +115,8 @@ def list_jobs(
     cursor: str | None,
     cursor_key: bytes,
 ) -> dict[str, Any]:
-    digest = cursor_codec.filters_digest(_filters_key(f))
+    # Review L5: the cursor MAC also binds the caller, so a cursor is useless to anyone else.
+    digest = cursor_codec.filters_digest({**_filters_key(f), "user": str(scope.user_id)})
     position = None if cursor is None else cursor_codec.decode(cursor_key, cursor, sort, digest)
     ctx = MatchContext(session, scope)
     body: dict[str, Any] = {}
@@ -134,7 +135,7 @@ def list_jobs(
         matches = ctx.matches(page)
     else:  # fit_desc: rank only the first FIT_CANDIDATES filtered rows (ARCHITECTURE 12)
         candidates = repo.search_posted(session, scope, f, limit=FIT_CANDIDATES, after=None)
-        matches = ctx.matches(candidates)
+        matches = ctx.matches(candidates, store=False)  # review M3: no write per candidate
 
         def rank(row: dict[str, Any]) -> tuple[bool, Decimal, str]:
             m = matches[row["id"]]

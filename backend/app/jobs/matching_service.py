@@ -14,14 +14,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.jobs import repo
+from app.jobs.savepoint import savepoint
 from app.matching import (
     ALGO_VERSION,
     HIGH_FIT_THRESHOLD,
@@ -143,13 +145,20 @@ class MatchContext:
             self._profile = confirmed_facts(self.session, self.scope)
         return self._profile
 
-    def matches(self, rows: Sequence[Mapping[str, Any]]) -> dict[uuid.UUID, Match | Exception]:
+    def matches(
+        self, rows: Sequence[Mapping[str, Any]], *, store: bool = True
+    ) -> dict[uuid.UUID, Match | Exception]:
         """Cached or computed match per job row. A failure is returned per job (the list
-        stays 200 with ``partial: true``, API_SPEC 6.1), never raised for the whole page."""
+        stays 200 with ``partial: true``, API_SPEC 6.1), never raised for the whole page.
+
+        Fresh results are written in ONE batched upsert inside a savepoint (review M3/L3); a
+        cache write failure never fails the request (the cache is recomputable). ``store=False``
+        (the fit_desc candidate scan) computes without writing."""
         cached = repo.cached_matches(
             self.session, self.scope, [r["id"] for r in rows], ALGO_VERSION
         )
         out: dict[uuid.UUID, Match | Exception] = {}
+        fresh: list[dict[str, Any]] = []
         for row in rows:
             hit = cached.get(row["id"])
             if (
@@ -167,9 +176,32 @@ class MatchContext:
                 )
                 continue
             try:
-                out[row["id"]] = self._compute(row)
+                computed = self._compute(row)
             except Exception as exc:  # per-item partial failure (FR-UX-2)
                 out[row["id"]] = exc
+                continue
+            out[row["id"]] = computed
+            fresh.append(
+                {
+                    "job_id": row["id"],
+                    "algo_version": ALGO_VERSION,
+                    "profile_revision": self.revision,
+                    "job_raw_hash": bytes(row["raw_hash"]),
+                    "fit_score": computed.fit_score,
+                    "components": computed.components,
+                    "eligibility": computed.eligibility,
+                }
+            )
+        if store and fresh:
+            try:
+                with savepoint(self.session):
+                    stamps = repo.store_matches(self.session, self.scope, fresh)
+            except SQLAlchemyError:
+                stamps = {}
+            for job_id, stamp in stamps.items():
+                m = out[job_id]
+                if isinstance(m, Match):
+                    out[job_id] = replace(m, computed_at=stamp)
         return out
 
     def one(self, row: Mapping[str, Any]) -> Match:
@@ -182,15 +214,4 @@ class MatchContext:
         result = match(self.profile, job_input(row)).to_dict()
         fit, eligibility = result["fit"], result["eligibility"]
         score = _one_dp(None if fit["score"] is None else Decimal(fit["score"]))
-        computed_at = repo.store_match(
-            self.session,
-            self.scope,
-            row["id"],
-            algo_version=ALGO_VERSION,
-            profile_revision=self.revision,
-            job_raw_hash=bytes(row["raw_hash"]),
-            fit_score=score,
-            components=fit["components"],
-            eligibility=eligibility,
-        )
-        return Match(row["id"], self.revision, score, fit["components"], eligibility, computed_at)
+        return Match(row["id"], self.revision, score, fit["components"], eligibility, None)

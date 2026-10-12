@@ -46,7 +46,7 @@ from app.jobs.models import (
     MatchResultRow,
     Source,
 )
-from app.platform.errors import Conflict, NotFound
+from app.platform.errors import Conflict, NotFound, RateLimited
 from app.platform.tenancy import TenantScope, owned_by
 
 _JOBS: Final[Table] = Job.__table__  # type: ignore[assignment]
@@ -57,6 +57,7 @@ _REPORTS: Final[Table] = JobReport.__table__  # type: ignore[assignment]
 _MATCHES: Final[Table] = MatchResultRow.__table__  # type: ignore[assignment]
 _USERS: Final[Table] = User.__table__  # type: ignore[assignment]
 
+REPORTS_PER_DAY: Final = 20  # per user, rolling 24 hours (review M3)
 SORT_KEY: Final = func.coalesce(_JOBS.c.posted_at, _JOBS.c.fetched_at)
 MAY_BE_CLOSED: Final[ColumnElement[bool]] = or_(
     _JOBS.c.closed_at.is_not(None),
@@ -283,6 +284,21 @@ def create_report(
     session: Session, scope: TenantScope, job_id: uuid.UUID, reason: str, note: str | None
 ) -> dict[str, Any]:
     """One open report per user/job (partial unique index) -> 409 CONFLICT."""
+    # Review M3: per-user daily cap. Lock the caller's users row first so concurrent reports
+    # of the same user serialize and the count cannot race.
+    session.execute(
+        select(_USERS.c.id).where(owned_by(_USERS.c.id, scope)).with_for_update()
+    ).first()
+    recent = session.execute(
+        select(func.count())
+        .select_from(_REPORTS)
+        .where(
+            owned_by(_REPORTS.c.user_id, scope),
+            _REPORTS.c.created_at > func.now() - text("interval '24 hours'"),
+        )
+    ).scalar_one()
+    if int(recent) >= REPORTS_PER_DAY:
+        raise RateLimited(headers={"Retry-After": "3600"})
     report_id = uuid.uuid4()
     stmt = (
         _REPORTS.insert()
@@ -367,6 +383,26 @@ def store_match(
     ).returning(_MATCHES.c.computed_at)
     computed_at: datetime = session.execute(upsert).scalar_one()
     return computed_at
+
+
+def store_matches(
+    session: Session, scope: TenantScope, rows: list[dict[str, Any]]
+) -> dict[uuid.UUID, datetime]:
+    """One batched upsert for a page of computed matches (review M3 write amplification).
+    Each dict holds job_id, algo_version, profile_revision, job_raw_hash, fit_score,
+    components, eligibility."""
+    if not rows:
+        return {}
+    stmt = pg_insert(_MATCHES).values(
+        [{**r, "user_id": scope.user_id, "computed_at": func.now()} for r in rows]
+    )
+    cols = ("profile_revision", "job_raw_hash", "fit_score", "components", "eligibility")
+    upsert = stmt.on_conflict_do_update(
+        index_elements=[_MATCHES.c.user_id, _MATCHES.c.job_id, _MATCHES.c.algo_version],
+        set_={**{c: stmt.excluded[c] for c in cols}, "computed_at": func.now()},
+        where=owned_by(_MATCHES.c.user_id, scope),
+    ).returning(_MATCHES.c.job_id, _MATCHES.c.computed_at)
+    return {r[0]: r[1] for r in session.execute(upsert)}
 
 
 def get_match_row(session: Session, scope: TenantScope, job_id: uuid.UUID) -> uuid.UUID:

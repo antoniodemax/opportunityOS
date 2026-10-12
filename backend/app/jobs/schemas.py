@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.platform.safetext import SafeMultiline
+
 Arrangement = Literal[
     "worldwide_remote", "country_remote", "remote_region_unstated", "hybrid", "onsite", "unknown"
 ]
@@ -43,4 +45,4 @@ class ReportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: ReportReason
-    note: str | None = Field(default=None, max_length=1000)
+    note: SafeMultiline | None = Field(default=None, max_length=1000)

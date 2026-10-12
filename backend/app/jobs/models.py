@@ -134,7 +134,7 @@ class Job(Base):
     apply_url: Mapped[str | None] = mapped_column(SAFE_HTTPS_URL)
     sponsorship_status: Mapped[str] = mapped_column(Text, server_default=text("'unstated'::text"))
     sponsorship_evidence_quote: Mapped[str | None] = mapped_column(Text)
-    sponsorship_evidence_url: Mapped[str | None] = mapped_column(Text)
+    sponsorship_evidence_url: Mapped[str | None] = mapped_column(SAFE_HTTPS_URL)
     posted_at: Mapped[datetime | None] = mapped_column(_TS)
     fetched_at: Mapped[datetime] = mapped_column(_TS)
     last_seen_at: Mapped[datetime] = mapped_column(_TS)

@@ -32,8 +32,10 @@ from app.jobs.schemas import (
     StateFilter,
     StateIn,
 )
+from app.platform import userlimits
 from app.platform.errors import Unauthenticated, ValidationFailed
 from app.platform.policies import Policy, current_context, policy
+from app.platform.safetext import check_single
 from app.platform.tenancy import RequestContext, TenantScope, scoped_transaction
 
 router = APIRouter()
@@ -56,9 +58,22 @@ def _unit(
         yield session, scope
 
 
+def _limit(rt: IdentityRuntime, ctx: RequestContext | None, limit: userlimits.UserLimit) -> None:
+    """Per-user R-SEARCH / R-WRITE (review M3), counted before the work."""
+    if ctx is None:
+        raise Unauthenticated()
+    pepper = rt.settings.limiter_pepper.get_secret_value()
+    userlimits.enforce(rt.factory, userlimits.user_key(pepper, limit, ctx.user_id), limit)
+
+
 def _cursor_key(request: Request) -> bytes:
     secret = request.app.state.settings.csrf_hmac_secret.get_secret_value()
     return cursor_codec.derive_key(secret)
+
+
+def filters_need_search_limit(q: str | None, sort: str) -> bool:
+    """R-SEARCH applies to full-text queries and to the fit ranking (the expensive paths)."""
+    return bool(q and q.strip()) or sort == "fit_desc"
 
 
 @router.get("/jobs", dependencies=_VERIFIED)
@@ -86,9 +101,14 @@ def list_jobs(
     rt: IdentityRuntime = _RT,
     ctx: RequestContext | None = _CTX,
 ) -> dict[str, Any]:
-    for value in (q, company):
-        if value is not None and any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
-            raise ValidationFailed()
+    for value in (q, company):  # review M2: same rule as the SafeText type
+        if value is not None:
+            try:
+                check_single(value)
+            except ValueError as exc:
+                raise ValidationFailed() from exc
+    if filters_need_search_limit(q, sort):
+        _limit(rt, ctx, userlimits.SEARCH)
     filters = JobFilters(
         q=(q or "").strip() or None,
         company=(company or "").strip() or None,
@@ -142,6 +162,7 @@ def put_state(
     rt: IdentityRuntime = _RT,
     ctx: RequestContext | None = _CTX,
 ) -> Response:
+    _limit(rt, ctx, userlimits.WRITE)
     with _unit(rt, ctx) as (session, scope):
         service.set_state(session, scope, job_id, saved=body.saved, dismissed=body.dismissed)
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
@@ -155,5 +176,6 @@ def post_report(
     rt: IdentityRuntime = _RT,
     ctx: RequestContext | None = _CTX,
 ) -> dict[str, Any]:
+    _limit(rt, ctx, userlimits.WRITE)
     with _unit(rt, ctx, response) as (session, scope):
         return service.report_job(session, scope, job_id, body.reason, body.note)

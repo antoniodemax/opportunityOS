@@ -343,3 +343,16 @@ def test_raw_hash_is_stable_and_tracks_content_not_fetch_time() -> None:
     changed = norm(raw | {"jobDescription": "<p>changed</p>"})
     assert changed.raw_hash != first.raw_hash
     assert changed.raw_payload_hash != first.raw_payload_hash
+
+
+def test_job_geo_goes_through_the_plain_text_path_review_m1() -> None:
+    """Review M1 payload: markup, entities, bidi overrides, NUL and contacts in jobGeo."""
+    payload = (
+        "USA‮, Canada⁦ &lt;script&gt;alert(1)&lt;/script&gt; <b>x</b>\x00 "
+        "jane.doe@example.test +1 (555) 123-4567"
+    )
+    result = classify_geo(payload)
+    texts = [loc.raw for loc in result.locations] + [result.evidence.span]
+    for value in texts:
+        for bad in ("‮", "⁦", "\x00", "<", "script", "@", "555"):
+            assert bad not in value, (bad, value)

@@ -48,8 +48,24 @@ def check_listing_hosts(job: NormalizedJob, rules: SourceRules) -> None:
             raise QuarantineError("url_host_not_allowed")
 
 
+def strip_nul(value: Any) -> Any:
+    """Review H1: PostgreSQL text and jsonb refuse U+0000; drop it from every string, in
+    nested lists/dicts too (defence in depth; the sanitizer already removes controls)."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [strip_nul(v) for v in value]
+    if isinstance(value, dict):
+        return {strip_nul(k): strip_nul(v) for k, v in value.items()}
+    return value
+
+
 def content_values(job: NormalizedJob, rules: SourceRules) -> dict[str, Any]:
     """Column values derived from the normalized item (no raw HTML, no logo)."""
+    return {k: strip_nul(v) for k, v in _content_values(job, rules).items()}
+
+
+def _content_values(job: NormalizedJob, rules: SourceRules) -> dict[str, Any]:
     store_description = rules.storage_rule == "full"
     return {
         "title": job.title,
@@ -108,7 +124,7 @@ def upsert_normalized(
         .values(
             id=uuid.uuid4(),
             source_id=rules.id,
-            source_job_id=job.source_job_id,
+            source_job_id=strip_nul(job.source_job_id),
             fetched_at=now,
             last_seen_at=now,
             **values,

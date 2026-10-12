@@ -162,11 +162,14 @@ def get_fact(
 
 
 def create_fact(session: Session, scope: TenantScope, collection: str, body: BaseModel) -> Any:
+    # Review L6: bump the revision FIRST. The UPDATE takes the caller's ``users`` row lock, so
+    # concurrent creates of the same user serialize and the cap count below cannot race; a
+    # refused create rolls the bump back with everything else.
+    repo.bump_revision(session, scope)
     if repo.count_facts(session, scope, collection) >= CAPS[collection]:
         raise _invalid(collection, "collection_cap_reached")
     values = repo.insert_values(collection, body.model_dump())
     row = repo.insert_fact(session, scope, collection, values)
-    repo.bump_revision(session, scope)
     return _out(collection, row)
 
 

@@ -1,0 +1,50 @@
+{
+  "provenance": "SYNTHETIC: hand-authored on 2026-10-12 for review H1 (NOT a recording; live calls not authorized, D-001/B-03). Items 140002/140003 carry U+0000 in jobGeo, title, company and description; 140001/140004 are valid neighbours on the same page that must still be stored. All companies fictitious.",
+  "request": {
+    "method": "GET"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "apiVersion": "2",
+    "jobCount": 4,
+    "jobs": [
+      {
+        "id": 140001,
+        "url": "https://jobicy.com/jobs/140001-valid-before",
+        "jobTitle": "Platform Engineer",
+        "companyName": "Before Co",
+        "jobGeo": "Anywhere",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 140002,
+        "url": "https://jobicy.com/jobs/140002-nul-geo",
+        "jobTitle": "Data Engineer",
+        "companyName": "Nul Geo Ltd",
+        "jobGeo": "USA\u0000, Canada\u0000",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 140003,
+        "url": "https://jobicy.com/jobs/140003-nul-title",
+        "jobTitle": "Site\u0000 Reliability Engineer",
+        "companyName": "Nul\u0000 Title Inc",
+        "jobGeo": "\u0000",
+        "jobDescription": "<p>Hello\u0000 world</p>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 140004,
+        "url": "https://jobicy.com/jobs/140004-valid-after",
+        "jobTitle": "Frontend Engineer",
+        "companyName": "After Co",
+        "jobGeo": "UK",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      }
+    ],
+    "nextCursor": null
+  }
+}

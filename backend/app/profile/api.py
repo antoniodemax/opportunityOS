@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.identity.sessions import IdentityRuntime, runtime
+from app.platform import userlimits
 from app.platform.errors import Unauthenticated
 from app.platform.policies import Policy, current_context, policy
 from app.platform.tenancy import RequestContext, TenantScope, scoped_transaction
@@ -36,6 +37,15 @@ router = APIRouter()
 _RT = Depends(runtime)
 _CTX = Depends(current_context)
 _VERIFIED = [policy(Policy.VERIFIED)]
+
+
+def _write_limit(rt: IdentityRuntime, ctx: RequestContext | None) -> None:
+    """R-WRITE per user (review M3), counted before the write in its own transaction."""
+    if ctx is None:
+        raise Unauthenticated()
+    pepper = rt.settings.limiter_pepper.get_secret_value()
+    userlimits.enforce(rt.factory, userlimits.user_key(pepper, userlimits.WRITE, ctx.user_id),
+                       userlimits.WRITE)  # fmt: skip
 
 
 @contextmanager
@@ -66,6 +76,7 @@ def patch_profile(
     rt: IdentityRuntime = _RT,
     ctx: RequestContext | None = _CTX,
 ) -> ProfileOut:
+    _write_limit(rt, ctx)
     with _unit(rt, ctx, response) as (session, scope):
         return service.update_preferences(session, scope, body)
 
@@ -88,6 +99,7 @@ def _register(collection: str) -> None:
         rt: IdentityRuntime = _RT,
         ctx: RequestContext | None = _CTX,
     ) -> Any:
+        _write_limit(rt, ctx)
         with _unit(rt, ctx, response) as (session, scope):
             return service.create_fact(session, scope, collection, body)
 
@@ -98,12 +110,14 @@ def _register(collection: str) -> None:
         rt: IdentityRuntime = _RT,
         ctx: RequestContext | None = _CTX,
     ) -> Any:
+        _write_limit(rt, ctx)
         with _unit(rt, ctx, response) as (session, scope):
             return service.update_fact(session, scope, collection, fact_id, body)
 
     def delete_fact(
         fact_id: uuid.UUID, rt: IdentityRuntime = _RT, ctx: RequestContext | None = _CTX
     ) -> Response:
+        _write_limit(rt, ctx)
         with _unit(rt, ctx) as (session, scope):
             service.delete_fact(session, scope, collection, fact_id)
         return Response(status_code=204, headers={"Cache-Control": "no-store"})

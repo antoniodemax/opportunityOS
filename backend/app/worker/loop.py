@@ -193,6 +193,10 @@ class Worker:
                     logger, logging.ERROR, "worker.scheduled_failed", job_type=task.name, exc=exc
                 )
 
+    def beat(self) -> None:
+        """Touch the heartbeat file (also called by long scheduled tasks, review M4)."""
+        self._beat()
+
     def _beat(self) -> None:
         if self.heartbeat is not None:
             self.heartbeat.write_text(str(self.clock.time_ms()), encoding="ascii")

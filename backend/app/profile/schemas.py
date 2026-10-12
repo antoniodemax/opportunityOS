@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
+from app.platform.safetext import check_multiline, check_single
+
 COLLECTIONS: Final = ("skills", "experiences", "educations", "projects", "credentials", "links")
 TABLES: Final = {c: f"profile_{c}" for c in COLLECTIONS}
 
@@ -45,17 +47,31 @@ def _check_url(value: str | None) -> str | None:
     return value
 
 
-Name100 = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=100)]
-Name200 = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=200)]
-Opt50 = Annotated[Annotated[str, Field(max_length=50)] | None, BeforeValidator(_blank_to_none)]
-Opt200 = Annotated[Annotated[str, Field(max_length=200)] | None, BeforeValidator(_blank_to_none)]
-Opt300 = Annotated[Annotated[str, Field(max_length=300)] | None, BeforeValidator(_blank_to_none)]
-Opt4000 = Annotated[Annotated[str, Field(max_length=4000)] | None, BeforeValidator(_blank_to_none)]
-_Url = Annotated[str, Field(max_length=2048), AfterValidator(_check_url)]
+# Review M2: every free-text field refuses NUL, C0/C1 controls and bidi overrides (422);
+# only the multi-line description allows newline and tab.
+_Single = AfterValidator(check_single)
+Name100 = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=100), _Single]
+Name200 = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=200), _Single]
+Opt50 = Annotated[
+    Annotated[str, Field(max_length=50), _Single] | None, BeforeValidator(_blank_to_none)
+]
+Opt200 = Annotated[
+    Annotated[str, Field(max_length=200), _Single] | None, BeforeValidator(_blank_to_none)
+]
+Opt300 = Annotated[
+    Annotated[str, Field(max_length=300), _Single] | None, BeforeValidator(_blank_to_none)
+]
+Opt4000 = Annotated[
+    Annotated[str, Field(max_length=4000), AfterValidator(check_multiline)] | None,
+    BeforeValidator(_blank_to_none),
+]
+_Url = Annotated[str, Field(max_length=2048), _Single, AfterValidator(_check_url)]
 OptUrl = Annotated[_Url | None, BeforeValidator(_blank_to_none)]
-ReqUrl = Annotated[str, BeforeValidator(_strip), Field(max_length=2048), AfterValidator(_check_url)]
+ReqUrl = Annotated[
+    str, BeforeValidator(_strip), Field(max_length=2048), _Single, AfterValidator(_check_url)
+]
 Years = Annotated[Decimal, Field(ge=0, le=80, max_digits=4, decimal_places=1)]
-ListItem = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=100)]
+ListItem = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=100), _Single]
 
 
 def _dedupe(values: list[str] | None) -> list[str] | None:
@@ -276,8 +292,8 @@ Relocation = Literal["yes", "no", "conditional"]
 Sponsorship = Literal["yes", "no", "unsure"]
 Country = Annotated[str, Field(pattern=r"^[A-Z]{2}$")]
 Money = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
-Role = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=200)]
-Language = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=60)]
+Role = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=200), _Single]
+Language = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=60), _Single]
 
 
 class PreferencesPatch(BaseModel):

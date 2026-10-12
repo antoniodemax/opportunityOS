@@ -23,6 +23,7 @@ never persisted, logged or cached. Logs are allow-listed events with counts and 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from collections.abc import Callable, Mapping
@@ -31,9 +32,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Protocol
 
 from sqlalchemy import Table, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.jobs.models import Source, SourceRun
+from app.jobs.savepoint import savepoint
 from app.jobs.upsert import (
     SourceRules,
     apply_statuses,
@@ -58,6 +61,8 @@ STATUS_BATCH: Final = 100
 MAX_FAILURES_RECORDED: Final = 1000
 FAILURE_BACKOFF_CAP: Final = timedelta(hours=6)
 ABANDONED: Final = "WorkerRestart:RUN_ABANDONED"
+KILLED: Final = "SourceDisabled:KILL_SWITCH"
+HEARTBEAT_EVERY: Final = 100
 _ID_SAFE = frozenset("0123456789")
 
 
@@ -71,6 +76,7 @@ class Adapter(Protocol):
         now: datetime,
         last_pass_at: datetime | None,
         consecutive_deferrals: int = 0,
+        on_page: Callable[[], None] | None = None,
     ) -> PassResult: ...
 
     def normalize(self, item: Mapping[str, Any], *, fetched_at: datetime) -> NormalizedJob: ...
@@ -140,7 +146,9 @@ class Ingestor:
         *,
         clock: Callable[[], datetime] = utcnow,
         adapters: Mapping[str, Callable[[], Adapter]] = ADAPTERS,
+        heartbeat: Callable[[], None] | None = None,
     ) -> None:
+        self.heartbeat = heartbeat  # review M4: beaten between pages and every N items
         self.factory = factory
         self.http_factory = http_factory
         self.clock = clock
@@ -165,7 +173,14 @@ class Ingestor:
             ]
         reports = []
         for key in keys:
-            report = self.run_source(key)
+            try:  # review H1: one source's crash never stops the others
+                report = self.run_source(key)
+            except Exception as exc:
+                log_event(
+                    logger, logging.ERROR, "ingest.source_crashed", job_type="ingest_source",
+                    exc=exc,
+                )  # fmt: skip
+                continue
             if report is not None:
                 reports.append(report)
         return reports
@@ -184,10 +199,16 @@ class Ingestor:
                 now=claim.started_at,
                 last_pass_at=claim.previous_pass_at,
                 consecutive_deferrals=claim.consecutive_deferrals,
+                on_page=self._beat,
             )
         except Exception as exc:  # adapters report errors; this is a bug or a transport crash
             result = PassResult("failed", error=type(exc).__name__)
-        report = self._store(adapter, claim, result)
+        if not self._enabled(claim.source_id):  # review L2: kill switch flipped mid-pass
+            result = PassResult("failed", error=KILLED)
+        try:
+            report = self._store(adapter, claim, result)
+        except Exception as exc:  # review H1: an unexpected store error is a failed run
+            report = self._record_crash(claim, exc)
         log_event(
             logger,
             logging.INFO if report.status == "success" else logging.WARNING,
@@ -197,7 +218,7 @@ class Ingestor:
             error_code=report.outcome,
             count=report.upserted,
         )
-        if report.status in ("success", "partial"):
+        if report.status in ("success", "partial") and self._enabled(claim.source_id):
             closed = self._status_sync(adapter, claim, http)
             if closed:
                 report = PassReport(**{**_asdict(report), "closed": closed})
@@ -229,11 +250,6 @@ class Ingestor:
                     .values(next_run_at=now + FAILURE_BACKOFF_CAP, last_error_at=now)
                 )
                 return "adapter_missing", None
-            session.execute(
-                update(_RUNS)
-                .where(_RUNS.c.source_id == row["id"], _RUNS.c.status == "running")
-                .values(status="failed", finished_at=now, error_summary=ABANDONED)
-            )
             per_hour = max(int(row["rate_limit_per_hour"]), 1)
             interval = timedelta(seconds=max(int(row["min_interval_seconds"]), 3600 // per_hour))
             last = row["last_pass_at"]
@@ -244,6 +260,16 @@ class Ingestor:
                     .values(next_run_at=last + interval)
                 )
                 return "rate_limited", None
+            # Review L1: only runs older than the lease can belong to a dead worker.
+            session.execute(
+                update(_RUNS)
+                .where(
+                    _RUNS.c.source_id == row["id"],
+                    _RUNS.c.status == "running",
+                    _RUNS.c.started_at < now - LEASE,
+                )
+                .values(status="failed", finished_at=now, error_summary=ABANDONED)
+            )
             run_id = uuid.uuid4()
             session.execute(
                 _RUNS.insert().values(
@@ -276,12 +302,18 @@ class Ingestor:
         with transaction(self.factory) as session:
             if result.outcome in ("complete", "partial"):
                 for index, item in enumerate(result.items):
+                    if index % HEARTBEAT_EVERY == 0:
+                        self._beat()
                     try:
                         job = adapter.normalize(item, fetched_at=now)
-                        outcome = upsert_normalized(session, claim.rules, job, now=now)
                     except QuarantineError as exc:
+                        outcome, reason = None, exc.reason
+                    except Exception:  # review H1: an adapter bug quarantines one item
+                        outcome, reason = None, "normalize_error"
+                    else:
+                        outcome, reason = self._upsert(session, claim, job, now)
+                    if outcome is None:
                         quarantined += 1
-                        reason = exc.reason
                     else:
                         if outcome == "tombstoned":
                             quarantined += 1
@@ -320,6 +352,56 @@ class Ingestor:
             claim.key, claim.run_id, status, result.outcome, fetched, upserted, unchanged,
             quarantined,
         )  # fmt: skip
+
+    @staticmethod
+    def _upsert(
+        session: Session, claim: _Claim, job: NormalizedJob, now: datetime
+    ) -> tuple[str | None, str]:
+        """One item in its own SAVEPOINT (review H1): a database rejection (NUL byte, CHECK,
+        trigger) rolls back only this item, which is quarantined as ``db_rejected``."""
+        try:
+            with savepoint(session):
+                return upsert_normalized(session, claim.rules, job, now=now), ""
+        except QuarantineError as exc:
+            return None, exc.reason
+        except (DBAPIError, ValueError, TypeError):
+            return None, "db_rejected"
+
+    def _enabled(self, source_id: uuid.UUID) -> bool:
+        with transaction(self.factory) as session:
+            return bool(
+                session.execute(
+                    select(_SOURCES.c.enabled).where(_SOURCES.c.id == source_id)
+                ).scalar_one_or_none()
+            )
+
+    def _record_crash(self, claim: _Claim, exc: Exception) -> PassReport:
+        """The store transaction failed as a whole: record a failed run, count the failure
+        (health degraded, backoff applies). Class name and a fixed code only."""
+        now = self.clock()
+        failures = claim.consecutive_failures + 1
+        backoff = min(timedelta(hours=1) * (2 ** min(failures - 1, 8)), FAILURE_BACKOFF_CAP)
+        with transaction(self.factory) as session:
+            session.execute(
+                update(_RUNS)
+                .where(_RUNS.c.id == claim.run_id)
+                .values(
+                    status="failed",
+                    finished_at=now,
+                    error_summary=f"{type(exc).__name__}:STORE_FAILED"[:200],
+                )
+            )
+            session.execute(
+                update(_SOURCES)
+                .where(_SOURCES.c.id == claim.source_id)
+                .values(last_error_at=now, consecutive_failures=failures, next_run_at=now + backoff)
+            )
+        return PassReport(claim.key, claim.run_id, "failed", "store_failed")
+
+    def _beat(self) -> None:
+        if self.heartbeat is not None:
+            with contextlib.suppress(Exception):  # a heartbeat problem never fails the pass
+                self.heartbeat()
 
     @staticmethod
     def _health(

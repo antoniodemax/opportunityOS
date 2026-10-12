@@ -14,11 +14,13 @@ Every result records the source field, the verbatim span and the rule (FR-MATCH-
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 from typing import Any
 
 from app.sources.adapter import Evidence, Location, WorkArrangement
+from app.sources.sanitize import to_plain_text
 
 _WORLDWIDE = frozenset(
     {"anywhere", "worldwide", "global", "anywhere in the world", "remote worldwide",
@@ -73,6 +75,11 @@ def _key(token: str) -> str:
 
 
 def classify_geo(raw: Any) -> GeoResult:
+    if isinstance(raw, str):
+        # Review M1: same path as every other text field (markup dropped, controls, bidi
+        # overrides, NUL and contact details stripped) BEFORE it can reach `locations[].raw`
+        # or `arrangement_evidence.span`.
+        raw = to_plain_text(html.unescape(raw), 400)
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return GeoResult(
             "remote_region_unstated", None, [], Evidence("jobGeo", "", "missing_geo_remote_feed")
