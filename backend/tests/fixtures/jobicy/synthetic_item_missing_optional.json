@@ -1,0 +1,25 @@
+{
+  "provenance": "SYNTHETIC: hand-authored on 2026-10-12 from the documented field list (docs/INTEGRATIONS.md B1, docs/sources/jobicy.md). NOT a recording: live calls are not authorized (D-001/B-03). Live-shape verification outstanding. Envelope cursor field 'nextCursor' and query param 'cursor' are ASSUMED (not documented in repo). All companies, people, emails and phone numbers are fictitious. Only required fields; id as a string; no geo, description, salary, dates, level or type.",
+  "request": {
+    "method": "GET"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "apiVersion": "2",
+    "documentationUrl": "https://jobicy.com/jobs-rss-feed",
+    "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed.",
+    "jobCount": 1,
+    "jobs": [
+      {
+        "id": "130001",
+        "url": "https://jobicy.com/jobs/130001-minimal",
+        "jobTitle": "Minimal Job",
+        "companyName": "Minimal Co"
+      }
+    ],
+    "nextCursor": null
+  }
+}

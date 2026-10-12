@@ -1,0 +1,179 @@
+{
+  "provenance": "SYNTHETIC: hand-authored on 2026-10-12 from the documented field list (docs/INTEGRATIONS.md B1, docs/sources/jobicy.md). NOT a recording: live calls are not authorized (D-001/B-03). Live-shape verification outstanding. Envelope cursor field 'nextCursor' and query param 'cursor' are ASSUMED (not documented in repo). All companies, people, emails and phone numbers are fictitious. Page 1 of a two-page traversal; geo variants Anywhere/USA/Canada, USA/Europe/APAC/UK/Germany / Netherlands/Worldwide.",
+  "request": {
+    "method": "GET"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "apiVersion": "2",
+    "documentationUrl": "https://jobicy.com/jobs-rss-feed",
+    "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed.",
+    "jobCount": 8,
+    "jobs": [
+      {
+        "id": 110001,
+        "url": "https://jobicy.com/jobs/110001-senior-backend-engineer",
+        "jobSlug": "110001-senior-backend-engineer",
+        "jobTitle": "Senior Backend Engineer",
+        "companyName": "Acme Remote Ltd",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110001.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "Anywhere",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Acme Remote Ltd is hiring a Senior Backend Engineer.",
+        "jobDescription": "<p>Acme Remote Ltd is hiring a <strong>Senior Backend Engineer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00",
+        "salaryMin": 90000,
+        "salaryMax": 120000,
+        "salaryCurrency": "USD",
+        "salaryPeriod": "yearly"
+      },
+      {
+        "id": 110002,
+        "url": "https://jobicy.com/jobs/110002-data-analyst",
+        "jobSlug": "110002-data-analyst",
+        "jobTitle": "Data Analyst",
+        "companyName": "Northwind Analytics",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110002.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Midweight",
+        "jobExcerpt": "Northwind Analytics is hiring a Data Analyst.",
+        "jobDescription": "<p>Northwind Analytics is hiring a <strong>Data Analyst</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 110003,
+        "url": "https://jobicy.com/jobs/110003-platform-engineer",
+        "jobSlug": "110003-platform-engineer",
+        "jobTitle": "Platform Engineer",
+        "companyName": "Contoso Cloud",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110003.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "contract"
+        ],
+        "jobGeo": "Canada, USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Contoso Cloud is hiring a Platform Engineer.",
+        "jobDescription": "<p>Contoso Cloud is hiring a <strong>Platform Engineer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 110004,
+        "url": "https://jobicy.com/jobs/110004-product-designer",
+        "jobSlug": "110004-product-designer",
+        "jobTitle": "Product Designer",
+        "companyName": "Fabrikam Design",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110004.png",
+        "jobIndustry": [
+          "Design &amp; Multimedia"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "Europe",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Fabrikam Design is hiring a Product Designer.",
+        "jobDescription": "<p>Fabrikam Design is hiring a <strong>Product Designer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 110005,
+        "url": "https://jobicy.com/jobs/110005-support-engineer",
+        "jobSlug": "110005-support-engineer",
+        "jobTitle": "Support Engineer",
+        "companyName": "Tailspin Support",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110005.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "APAC",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Tailspin Support is hiring a Support Engineer.",
+        "jobDescription": "<p>Tailspin Support is hiring a <strong>Support Engineer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 110006,
+        "url": "https://jobicy.com/jobs/110006-devops-engineer",
+        "jobSlug": "110006-devops-engineer",
+        "jobTitle": "DevOps Engineer",
+        "companyName": "Wingtip Ops",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110006.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "UK",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Wingtip Ops is hiring a DevOps Engineer.",
+        "jobDescription": "<p>Wingtip Ops is hiring a <strong>DevOps Engineer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00",
+        "salaryMin": "4000",
+        "salaryMax": "5500",
+        "salaryCurrency": "gbp",
+        "salaryPeriod": "monthly"
+      },
+      {
+        "id": 110007,
+        "url": "https://jobicy.com/jobs/110007-qa-engineer",
+        "jobSlug": "110007-qa-engineer",
+        "jobTitle": "QA Engineer",
+        "companyName": "Litware QA",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110007.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "Germany / Netherlands",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Litware QA is hiring a QA Engineer.",
+        "jobDescription": "<p>Litware QA is hiring a <strong>QA Engineer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 110008,
+        "url": "https://jobicy.com/jobs/110008-frontend-engineer",
+        "jobSlug": "110008-frontend-engineer",
+        "jobTitle": "Frontend Engineer",
+        "companyName": "Adatum Web",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110008.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "Worldwide",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Adatum Web is hiring a Frontend Engineer.",
+        "jobDescription": "<p>Adatum Web is hiring a <strong>Frontend Engineer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      }
+    ],
+    "nextCursor": "c2ludGhldGljLWN1cnNvci1wYWdlMg"
+  }
+}

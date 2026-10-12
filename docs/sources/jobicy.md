@@ -43,4 +43,8 @@ Status: REGISTER ENTRY COMPLETE EXCEPT THE OWNER FIELDS. The source is seeded `e
 4. After any change on the developer page (the script digest changes), re-read and update this card.
 
 ## Implementation notes (filled by T16)
-(empty until the adapter exists)
+DB-free part, 2026-10-12. Code: `backend/app/sources/jobicy/` (adapter, `geo.py`), shared `backend/app/sources/{adapter,safe_http,sanitize}.py`. Tests: `backend/tests/unit/sources/`.
+- Fixtures `backend/tests/fixtures/jobicy/synthetic_*.json` are HAND-AUTHORED (SYNTHETIC), built 2026-10-12 from the documented field list; no live call was made (B-03 not granted). Each file carries a `provenance` string. Live-shape verification is outstanding.
+- ASSUMED until a live response is seen: cursor query parameter `cursor`, envelope field `nextCursor`, `/status` response shape `{"jobs": [{"id", "status"}]}`, `pubDate` as ISO 8601 (naive read as UTC), 400 error body shape. Retry-After format NOT observed (both seconds and HTTP date are parsed).
+- Pass limits: `count=200`, at most 25 pages per pass (then `partial`), min 3600 s between passes (`rate_limited` without any request), one traversal restart on a continuation 400, 429 -> `deferred` (Retry-After capped at 24 h; without it, backoff 300 s x 2^n with full jitter, capped at 6 h; no in-pass retry).
+- `work_arrangement` uses the DATABASE_SCHEMA 5.3 vocabulary. Region strings (Europe, EMEA, APAC, LATAM) map to `unknown` with evidence rule `region`, because 5.3 has no region value.

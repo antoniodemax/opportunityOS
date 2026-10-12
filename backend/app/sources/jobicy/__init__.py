@@ -1,0 +1,48 @@
+"""Jobicy adapter (P1-T16). Fixtures only until D-001/B-03 authorize live ingestion."""
+
+from app.sources.jobicy.adapter import (
+    ADAPTER_VERSION,
+    ALLOWED_HOSTS,
+    API_URL,
+    ATTRIBUTION_TEXT,
+    BACKOFF_BASE_S,
+    BACKOFF_CAP_S,
+    LICENSE_NOTE,
+    LISTING_HOSTS,
+    MAX_PAGES_PER_PASS,
+    MIN_PASS_INTERVAL_S,
+    PAGE_SIZE,
+    SOURCE_KEY,
+    STATUS_BATCH_MAX,
+    STATUS_URL,
+    JobicyAdapter,
+    StatusResult,
+    backoff_delay,
+    make_http_client,
+    parse_retry_after,
+)
+from app.sources.jobicy.geo import GeoResult, classify_geo
+
+__all__ = [
+    "ADAPTER_VERSION",
+    "ALLOWED_HOSTS",
+    "API_URL",
+    "ATTRIBUTION_TEXT",
+    "BACKOFF_BASE_S",
+    "BACKOFF_CAP_S",
+    "LICENSE_NOTE",
+    "LISTING_HOSTS",
+    "MAX_PAGES_PER_PASS",
+    "MIN_PASS_INTERVAL_S",
+    "PAGE_SIZE",
+    "SOURCE_KEY",
+    "STATUS_BATCH_MAX",
+    "STATUS_URL",
+    "GeoResult",
+    "JobicyAdapter",
+    "StatusResult",
+    "backoff_delay",
+    "classify_geo",
+    "make_http_client",
+    "parse_retry_after",
+]

@@ -1,0 +1,30 @@
+{
+  "provenance": "SYNTHETIC: hand-authored on 2026-10-12 from the documented field list (docs/INTEGRATIONS.md B1, docs/sources/jobicy.md). NOT a recording: live calls are not authorized (D-001/B-03). Live-shape verification outstanding. Envelope cursor field 'nextCursor' and query param 'cursor' are ASSUMED (not documented in repo). All companies, people, emails and phone numbers are fictitious. Status endpoint response. The response SHAPE is ASSUMED (only 'active/closed/unknown' values are documented). 110005 is deliberately absent.",
+  "request": {
+    "method": "GET"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "jobs": [
+      {
+        "id": 110001,
+        "status": "active"
+      },
+      {
+        "id": 110002,
+        "status": "closed"
+      },
+      {
+        "id": 110003,
+        "status": "unknown"
+      },
+      {
+        "id": 110004,
+        "status": "something-new"
+      }
+    ]
+  }
+}

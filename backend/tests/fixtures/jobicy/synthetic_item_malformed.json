@@ -1,0 +1,177 @@
+{
+  "provenance": "SYNTHETIC: hand-authored on 2026-10-12 from the documented field list (docs/INTEGRATIONS.md B1, docs/sources/jobicy.md). NOT a recording: live calls are not authorized (D-001/B-03). Live-shape verification outstanding. Envelope cursor field 'nextCursor' and query param 'cursor' are ASSUMED (not documented in repo). All companies, people, emails and phone numbers are fictitious. Malformed items: missing id, http url, off-host and lookalike hosts, wrong title type, empty company, non-object item, userinfo, IP literal; plus one valid item.",
+  "request": {
+    "method": "GET"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "apiVersion": "2",
+    "documentationUrl": "https://jobicy.com/jobs-rss-feed",
+    "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed.",
+    "jobCount": 10,
+    "jobs": [
+      {
+        "url": "https://jobicy.com/jobs/1-no-id",
+        "jobTitle": "No id",
+        "companyName": "X"
+      },
+      {
+        "id": 120002,
+        "url": "http://jobicy.com/jobs/120002-plain-http",
+        "jobSlug": "120002-plain-http-url",
+        "jobTitle": "Plain HTTP url",
+        "companyName": "Insecure Co",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120002.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Insecure Co is hiring a Plain HTTP url.",
+        "jobDescription": "<p>Insecure Co is hiring a <strong>Plain HTTP url</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 120003,
+        "url": "https://evil.example/jobs/120003",
+        "jobSlug": "120003-off-host-url",
+        "jobTitle": "Off-host url",
+        "companyName": "Elsewhere Co",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120003.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Elsewhere Co is hiring a Off-host url.",
+        "jobDescription": "<p>Elsewhere Co is hiring a <strong>Off-host url</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 120004,
+        "url": "https://jobicy.com.evil.example/jobs/120004",
+        "jobSlug": "120004-lookalike-host",
+        "jobTitle": "Lookalike host",
+        "companyName": "Elsewhere Co",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120004.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Elsewhere Co is hiring a Lookalike host.",
+        "jobDescription": "<p>Elsewhere Co is hiring a <strong>Lookalike host</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 120005,
+        "url": "https://jobicy.com/jobs/120005-placeholder",
+        "jobSlug": "120005-placeholder",
+        "jobTitle": 12345,
+        "companyName": "Wrong Type Co",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120005.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Wrong Type Co is hiring a placeholder.",
+        "jobDescription": "<p>Wrong Type Co is hiring a <strong>placeholder</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 120006,
+        "url": "https://jobicy.com/jobs/120006-empty-company",
+        "jobSlug": "120006-empty-company",
+        "jobTitle": "Empty company",
+        "companyName": "",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120006.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": " is hiring a Empty company.",
+        "jobDescription": "<p> is hiring a <strong>Empty company</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      "this item is a string, not an object",
+      {
+        "id": 120008,
+        "url": "https://jobicy.com@evil.example/jobs/120008",
+        "jobSlug": "120008-userinfo-url",
+        "jobTitle": "Userinfo url",
+        "companyName": "Elsewhere Co",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120008.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Elsewhere Co is hiring a Userinfo url.",
+        "jobDescription": "<p>Elsewhere Co is hiring a <strong>Userinfo url</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 120009,
+        "url": "https://127.0.0.1/jobs/120009",
+        "jobSlug": "120009-ip-url",
+        "jobTitle": "IP url",
+        "companyName": "Elsewhere Co",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120009.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Elsewhere Co is hiring a IP url.",
+        "jobDescription": "<p>Elsewhere Co is hiring a <strong>IP url</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 120010,
+        "url": "https://jobicy.com/jobs/120010-valid-among-malformed",
+        "jobSlug": "120010-valid-among-malformed",
+        "jobTitle": "Valid among malformed",
+        "companyName": "Good Co",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-120010.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "USA",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Good Co is hiring a Valid among malformed.",
+        "jobDescription": "<p>Good Co is hiring a <strong>Valid among malformed</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      }
+    ],
+    "nextCursor": null
+  }
+}

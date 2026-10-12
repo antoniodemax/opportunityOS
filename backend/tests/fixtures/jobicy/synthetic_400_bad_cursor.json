@@ -1,0 +1,13 @@
+{
+  "provenance": "SYNTHETIC: hand-authored on 2026-10-12 from the documented field list (docs/INTEGRATIONS.md B1, docs/sources/jobicy.md). NOT a recording: live calls are not authorized (D-001/B-03). Live-shape verification outstanding. Envelope cursor field 'nextCursor' and query param 'cursor' are ASSUMED (not documented in repo). All companies, people, emails and phone numbers are fictitious. Shape of the 400 error body is ASSUMED; only the status code is documented.",
+  "request": {
+    "method": "GET"
+  },
+  "status": 400,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "error": "Invalid or expired cursor."
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "provenance": "SYNTHETIC: hand-authored on 2026-10-12 from the documented field list (docs/INTEGRATIONS.md B1, docs/sources/jobicy.md). NOT a recording: live calls are not authorized (D-001/B-03). Live-shape verification outstanding. Envelope cursor field 'nextCursor' and query param 'cursor' are ASSUMED (not documented in repo). All companies, people, emails and phone numbers are fictitious. Final page (nextCursor null). 110010 duplicates 110001 under a different id (dedup key test).",
+  "request": {
+    "method": "GET"
+  },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "apiVersion": "2",
+    "documentationUrl": "https://jobicy.com/jobs-rss-feed",
+    "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed.",
+    "jobCount": 2,
+    "jobs": [
+      {
+        "id": 110009,
+        "url": "https://jobicy.com/jobs/110009-remote-python-developer",
+        "jobSlug": "110009-remote-python-developer",
+        "jobTitle": "Remote Python Developer",
+        "companyName": "Proseware Inc",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110009.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "Remote",
+        "jobLevel": "Senior",
+        "jobExcerpt": "Proseware Inc is hiring a Remote Python Developer.",
+        "jobDescription": "<p>Proseware Inc is hiring a <strong>Remote Python Developer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      },
+      {
+        "id": 110010,
+        "url": "https://jobicy.com/jobs/110010-senior-backend-engineer-dup",
+        "jobSlug": "110010-senior-backend-engineer",
+        "jobTitle": "Senior Backend Engineer",
+        "companyName": "ACME Remote Ltd.",
+        "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/10/logo-110010.png",
+        "jobIndustry": [
+          "Software Engineering"
+        ],
+        "jobType": [
+          "full-time"
+        ],
+        "jobGeo": "Anywhere",
+        "jobLevel": "Senior",
+        "jobExcerpt": "ACME Remote Ltd. is hiring a Senior Backend Engineer.",
+        "jobDescription": "<p>ACME Remote Ltd. is hiring a <strong>Senior Backend Engineer</strong>.</p><ul><li>Python</li><li>PostgreSQL</li></ul>",
+        "pubDate": "2026-10-10T09:30:00+00:00"
+      }
+    ],
+    "nextCursor": null
+  }
+}
