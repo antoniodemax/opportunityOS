@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import {
+  cleanPlainText,
   normalizeSafeTree,
   UNTRUSTED_LINK_REL,
   UNTRUSTED_LINK_TARGET,
@@ -21,6 +22,21 @@ export function SafeContent({ tree }: SafeContentProps) {
   const blocks = useMemo(() => normalizeSafeTree(tree), [tree])
   if (blocks.length === 0) return null
   return <div className="space-y-3 text-[0.9375rem] leading-relaxed text-ink">{blocks.map(renderBlock)}</div>
+}
+
+interface SafeTextProps {
+  /** Untrusted plain string from the API (job title, company, evidence quote, ...). */
+  readonly text: string
+  readonly max?: number
+}
+
+/**
+ * The renderer for untrusted PLAIN text: cleaned by cleanPlainText and emitted as a React text
+ * child, so markup-looking input stays visible text. Job strings never reach the DOM any other
+ * way (P1-T24 rule: untrusted job content renders only through this module).
+ */
+export function SafeText({ text, max }: SafeTextProps) {
+  return <>{cleanPlainText(text, max)}</>
 }
 
 function renderBlock(block: SafeBlock, index: number) {

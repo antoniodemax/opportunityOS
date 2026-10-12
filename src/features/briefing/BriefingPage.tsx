@@ -15,7 +15,7 @@ const PRINCIPLES = [
   {
     index: 'B',
     title: 'Explain, never guess',
-    body: 'A fit score is a measure of overlap, not a hiring probability. Missing facts are marked as not scored.',
+    body: 'A fit score measures overlap with your profile; it does not predict being hired. Missing facts are marked as not scored.',
   },
   {
     index: 'C',

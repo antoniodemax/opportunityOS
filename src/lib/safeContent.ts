@@ -172,6 +172,23 @@ function normalizeBlock(node: unknown, budget: Budget): SafeBlock | null {
   }
 }
 
+/**
+ * Plain untrusted text (job title, company, location, evidence quote) for <SafeText>:
+ * control characters become spaces, bidi overrides and zero-width characters are removed
+ * (they can disguise what a string says), whitespace is collapsed and the length is capped.
+ * The result is rendered as a React text child, never as markup.
+ */
+export function cleanPlainText(value: string, max = 1_000): string {
+  const cleaned = value
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const cut = cutAtCodePoint(cleaned, max)
+  return cut.length < cleaned.length ? `${cut}…` : cut
+}
+
 /** Validate an untrusted node tree into the allowlisted shape. Never throws. */
 export function normalizeSafeTree(value: unknown): SafeBlock[] {
   const blocks = isRecord(value) && Array.isArray(value.blocks) ? value.blocks : value

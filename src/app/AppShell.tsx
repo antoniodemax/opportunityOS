@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { toApiError, type ApiError } from '../api/errors.ts'
+import { useSession } from '../features/auth/sessionContext.ts'
 import { CapabilityBanner } from '../features/system/CapabilityBanner.tsx'
 import { useFeatures } from '../features/system/featuresContext.ts'
 import { Link } from './Link.tsx'
@@ -44,13 +46,15 @@ function PrimaryNav({ current }: { readonly current: RouteDef }) {
   // UX hint only: the server returns 404 for admin routes when they are disabled.
   const showAdmin = state.status === 'success' && state.data.adminApi
   const items = ROUTES.filter((route) => route.nav !== null && (route.id !== 'admin' || showAdmin))
+  // The job detail page lives under Opportunities in the navigation.
+  const currentNavId = current.id === 'job-detail' ? 'opportunities' : current.id
 
   return (
     <nav aria-label="Primary" className="lg:sticky lg:top-6">
       <p className="label mb-3 hidden lg:block">Sections</p>
       <ul className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:px-0">
         {items.map((route) => {
-          const active = route.id === current.id
+          const active = route.id === currentNavId
           return (
             <li key={route.id} className="shrink-0">
               <Link
@@ -75,6 +79,53 @@ function PrimaryNav({ current }: { readonly current: RouteDef }) {
   )
 }
 
+/** Sign-in state in the header. The server's session is the truth; this is a reflection of it. */
+function AccountControl() {
+  const { state, signOut } = useSession()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<ApiError | null>(null)
+  const linkClass =
+    'inline-flex min-h-11 items-center font-mono text-xs uppercase tracking-[0.12em] text-ink underline-offset-4 hover:text-signal hover:underline'
+
+  if (state.status === 'checking') return null
+  if (state.status === 'unknown') return <span className="label">Session unknown</span>
+  if (state.status === 'anonymous') {
+    return (
+      <Link to="/sign-in" className={linkClass}>
+        Sign in
+      </Link>
+    )
+  }
+
+  async function onSignOut() {
+    setPending(true)
+    setError(null)
+    try {
+      await signOut()
+    } catch (thrown) {
+      setError(toApiError(thrown))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-3">
+      <span className="hidden max-w-48 truncate text-sm text-ink-muted md:inline" title={state.session.user.email}>
+        {state.session.user.email}
+      </span>
+      <button type="button" onClick={() => void onSignOut()} disabled={pending} className={linkClass}>
+        {pending ? 'Signing out…' : 'Sign out'}
+      </button>
+      {error !== null && (
+        <span role="alert" className="text-xs text-danger">
+          Sign-out not confirmed{error.requestId === null ? '' : ` (request ${error.requestId})`}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export function AppShell({ route, children }: AppShellProps) {
   return (
     <div className="flex min-h-svh flex-col">
@@ -95,12 +146,7 @@ export function AppShell({ route, children }: AppShellProps) {
           </Link>
           <div className="flex items-center gap-5">
             <ServerReadout />
-            <Link
-              to="/sign-in"
-              className="inline-flex min-h-11 items-center font-mono text-xs uppercase tracking-[0.12em] text-ink underline-offset-4 hover:text-signal hover:underline"
-            >
-              Sign in
-            </Link>
+            <AccountControl />
           </div>
         </div>
       </header>

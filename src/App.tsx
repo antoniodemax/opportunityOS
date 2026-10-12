@@ -3,8 +3,15 @@ import { AppShell } from './app/AppShell.tsx'
 import { usePathname } from './app/navigation.ts'
 import { documentTitle, matchRoute, type RouteId } from './app/routes.ts'
 import { AdminPage } from './features/admin/AdminPage.tsx'
+import { CheckEmailPage } from './features/auth/CheckEmailPage.tsx'
+import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage.tsx'
+import { RegisterPage } from './features/auth/RegisterPage.tsx'
+import { ResetPasswordPage } from './features/auth/ResetPasswordPage.tsx'
+import { SessionProvider } from './features/auth/SessionProvider.tsx'
 import { SignInPage } from './features/auth/SignInPage.tsx'
+import { VerifyEmailPage } from './features/auth/VerifyEmailPage.tsx'
 import { BriefingPage } from './features/briefing/BriefingPage.tsx'
+import { JobDetailPage } from './features/jobs/JobDetailPage.tsx'
 import { OpportunitiesPage } from './features/jobs/OpportunitiesPage.tsx'
 import { PrivacyPage } from './features/privacy/PrivacyPage.tsx'
 import { ProfilePage } from './features/profile/ProfilePage.tsx'
@@ -19,6 +26,12 @@ const PAGES: Record<RouteId, () => ReactNode> = {
   privacy: () => <PrivacyPage />,
   admin: () => <AdminPage />,
   'sign-in': () => <SignInPage />,
+  register: () => <RegisterPage />,
+  'check-email': () => <CheckEmailPage />,
+  'verify-email': () => <VerifyEmailPage />,
+  'forgot-password': () => <ForgotPasswordPage />,
+  'reset-password': () => <ResetPasswordPage />,
+  'job-detail': () => <JobDetailPage />,
   // Dev-only reference page: in production builds DEV is the constant false, so this branch
   // and the specimen page are removed from the bundle.
   system: import.meta.env.DEV ? () => <InterfaceStatesPage /> : () => <NotFoundPage />,
@@ -45,7 +58,9 @@ function App() {
 
   return (
     <FeaturesProvider>
-      <AppShell route={route}>{PAGES[route.id]()}</AppShell>
+      <SessionProvider>
+        <AppShell route={route}>{PAGES[route.id]()}</AppShell>
+      </SessionProvider>
     </FeaturesProvider>
   )
 }

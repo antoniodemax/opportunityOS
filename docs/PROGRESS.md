@@ -285,3 +285,46 @@ Next command: re-review of the T13 fix diff, then owner decision on D-002 to rep
 - Commands and actual results: `uv run ruff check` / `ruff format --check` on changed paths: all passed / 33 files already formatted; `uv run mypy` Success: no issues in 38 source files (plus `mypy tests/security tests/unit/platform/test_tenancy.py` no issues in 10); `uv run lint-imports` 1 kept, 0 broken; `REQUIRE_DB_TESTS=1 ... pytest -q tests/security tests/unit/platform/test_tenancy.py` 60 passed; full DB suite `REQUIRE_DB_TESTS=1 TEST_ADMIN_URL=... uv run --env-file ../.env pytest -q --ignore=tests/unit/matching` 958 passed, 1 skipped (M-prev NOT RUN); 0 `oos_t_*` roles or databases left; `docker compose down -v` at the end.
 - Deviations: (1) full suite without `--ignore` stops at collection: untracked `tests/unit/matching/*` (another in-progress task, not T08) import `ConstraintStatus` from a missing `app.matching`. (2) `admin_reauth` added beside the plan's five policies because API_SPEC 2 defines it. (3) `users` does not exist yet; it is registered as `planned` and the registry test fails once P1-T09 creates it until the flag is removed and RLS on `id` is in place. (4) `RequestContext` gained `policy_acceptance_required` (needed for the `verified` 403). (5) An unscoped `ruff format .` was run once across `backend/`, which may have reformatted the untracked `app/sources`, `app/matching` and their tests (formatting only).
 - Next: P1-T09 registers `users` (drop `planned`) and adds the first matrix resources; P1-T10 replaces `current_context` with the session dependency.
+
+## T14/T24 evidence (P1-T14 auth and profile screens, P1-T24 jobs screens; 2026-10-12, frontend-engineer role; NOT committed, no independent review yet)
+
+Scope: `src/` only (no backend, compose or `.github` changes; no Docker). No backend route for auth, profile or jobs exists yet, so every screen was coded against `docs/API_SPEC.md` and shows honest loading / error-with-request-id / empty states when the endpoints answer 404 or are unreachable. No sample or placeholder jobs ship in the bundle.
+
+What was built
+- API modules (hand-typed, decoder-required): `src/api/decode.ts` (shared decoder toolkit), `src/api/auth.ts` (EP-AUTH-01..09, EP-PRIV-01/02), `src/api/profile.ts` (EP-PROF-01..06, data-driven field specs for the six collections), `src/api/jobs.ts` (EP-JOB-01..04, EP-MATCH-01). A list item without attribution text or canonical URL is rejected and counted (shown as a partial failure), never rendered half-decoded. Unknown enum values degrade to `unknown`, never to a confident value.
+- Auth (T14): sign in, register (invite field only in `invite_only`, closed mode shows no form, password rules shown live, policy links from EP-PRIV-01 required before the form appears), check-your-email (non-enumerating copy; changes when `meta/features.email` is false or unknown), verify-email and reset-password (token read from the URL fragment once, cleared with `history.replaceState`, kept in component memory, posted in the JSON body), forgot password, verification-required gate with resend, policy re-acceptance gate (EP-PRIV-02), re-auth dialog (EP-AUTH-09, wired to retry any profile write that returns 401 REAUTH_REQUIRED), header sign-out. Session state comes from EP-AUTH-06; the CSRF token goes only to the API client's memory; a failed session check is shown as "unknown", not as signed out.
+- Return-to: `src/lib/nextPath.ts` `safeNextPath` passes every `next` value through `toInternalPath`, drops the fragment and refuses auth pages; `navigate()` re-validates.
+- Profile (T14): preferences form (all fields clearable, salary needs currency and period together, min <= max, ISO country codes), completeness panel listing the server's `missing` items and their effect (never blocking), CRUD for skills, experiences, educations, projects, credentials and links with per-collection loading / empty / error states, fact source labels ("Unconfirmed (not used for matching)" for `resume_extracted`).
+- Jobs (T24): URL-synced filter panel (all EP-JOB-01 filters), keyset "Load more", sort by posted or fit with the 500-cap note, job cards and detail with Jobicy attribution plus https-only canonical link (`rel="nofollow noopener noreferrer"`, `target="_blank"`, `referrerPolicy="no-referrer"`) on every card and the detail, apply-destination line from `apply_url`, sponsorship line ("not stated" for `unstated`), freshness chips ("May be closed", never "Closed"; "Not confirmed"; stale source age), fit headline "Fit N / 100" plus component table (weight, value, "Not scored", matched/missing, evidence), eligibility panel shown separately with per-constraint status including `not_applicable` ("Not applicable" with an explanation), high-fit warning when overall is ineligible or unknown, the single fit disclaimer, save/dismiss with undo, report dialog (native `<dialog>`), "Refresh match" via EP-MATCH-01. Empty states: no jobs ingested / filters match nothing / no saved / no dismissed. Partial failures: rows with `fit_error`, `partial: true`, rejected rows. Untrusted job strings render only through `<SafeText>` (new, in `SafeContent.tsx`, backed by `cleanPlainText`) and the description only through `<SafeContent>`.
+- Router: routes `/register`, `/check-email`, `/verify-email`, `/forgot-password`, `/reset-password`, `/opportunities/:id` (one URL-safe id segment); `useSearch()` and `clearFragmentFromUrl()` in `app/navigation.ts`.
+- Briefing copy changed so the plan's `rg "hiring probability|chance of (getting|being)" src` finds only the disclaimer.
+
+Tests (node:test, logic only; component tests stay BLOCKED on D-002)
+- New: `src/api/{auth,jobs,profile}.test.ts` (decoders, request bodies, tokens in body not URL, path encoding), `src/lib/nextPath.test.ts` (open-redirect vectors, auth-page refusal, fragment token parsing, job-detail route), `src/features/auth/validation.test.ts`, `src/features/jobs/{filters,matchDisplay}.test.ts` (URL round-trip and injection, never-a-probability wording, not-scored display, not_applicable label, high-fit warning, "may be closed", https-only links), `src/features/profile/profileForms.test.ts`.
+- New source guards in `src/sourceGuards.test.ts`: `next` read only via `lib/nextPath.ts`; job strings never bare JSX children and `job.description` only into `<SafeContent>`/`normalizeSafeTree` (with negative control); the disclaimer phrase occurs exactly once in `src`; tokens only in JSON bodies. The DataView allowlist gained mutation-only files, each with a reason.
+
+Commands and results (run 2026-10-12)
+- `npm run lint` rc 0 (also `rtk proxy npx eslint .` rc 0, no output).
+- `npm run typecheck` rc 0.
+- `npm test`: 145 tests, 145 pass, 0 fail.
+- `npm run build` rc 0 (JS 340.25 kB, 101.90 kB gzip).
+- `npm run size`: PASS, initial JS 100.95 kB gzip / 200 kB budget.
+- `grep -rnE "hiring probability|chance of (getting|being)" src`: one hit, the disclaimer in `src/features/jobs/matchDisplay.ts` (`rg` is not installed here; grep used). `grep -rn dangerouslySetInnerHTML src`: no hits.
+
+NOT DONE / NOT RUN
+- Component tests (every state per view, focus order, "storage empty after login" assertion as a rendered test): BLOCKED on D-002. The storage rule is enforced statically by ESLint and the source guard instead.
+- No browser run: screens were not opened in `npm run dev` or screenshotted at 360/1280 px; no live backend endpoints exist to exercise. Keyboard-only sign-up and axe checks are T27/T26.
+- `openapi-typescript` generated types: still BLOCKED (D-002); all types are hand-typed and must be reconciled with `backend/openapi.json` when T09-T12/T19 land.
+- Independent code review and security review of this diff: not done.
+
+Contract assumptions to confirm with backend (also commented in the API modules)
+1. EP-AUTH-04 `user` has the EP-AUTH-06 fields; top-level `email_verified` used when `user.email_verified` is absent.
+2. EP-AUTH-03/07 202 bodies are JSON objects (content ignored); EP-PRIV-02 answers 204.
+3. EP-PRIV-01 shape `{terms:{version,url}, privacy:{version,url}}`; register and re-acceptance are disabled until both links are present.
+4. EP-PROF-01/02 body `{preferences, counts, completeness:{missing:[{field, impact}]}, profile_revision}`; EP-PROF-03 answers a bare array; EP-PROF-04/05 answer the fact; `languages` is a string list; fact fields use DATABASE_SCHEMA 4 column names.
+5. EP-JOB-01: `salary` is `{min,max,currency,period}`; `fit.score` and component `value` accepted as number or decimal string (engine serializes strings); `scored_components` accepted as count or name list.
+6. EP-JOB-02: description field `description_sanitized` (alias `description`) holding the T16 node tree; `arrangement_evidence` object or list; `sponsorship` object as specified; `sources` optional (defaults to `[source]`); top-level `algo_version`/`profile_revision` optional.
+7. EP-JOB-03 answers 204; EP-JOB-04 answers a JSON object, `409` means an open report exists; report `reason` values (`expired|inaccurate|spam|offensive|other`) are a proposal, the spec has none.
+8. `freshness` may also be absent/unknown (shown as "Not confirmed").
+
+Next command: independent review of the T14/T24 diff (`git diff -- src`), then reconcile assumptions 1-8 with the backend OpenAPI once T09-T12 and T19 land.

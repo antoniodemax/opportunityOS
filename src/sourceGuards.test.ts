@@ -79,7 +79,20 @@ const NON_VIEW_RESOURCE_READERS: Record<string, string> = {
   'features/system/featuresContext.ts': 'context definition',
   'features/system/CapabilityBanner.tsx': 'site-wide banner, not a data view; renders its own error line with retry and request id',
   'app/AppShell.tsx': 'connection indicator and nav visibility hint',
-  'features/auth/SignInPage.tsx': 'supplementary notice only; page has no data view yet (P1-T14)',
+  // P1-T14/T24: files that only SUBMIT (mutations) or own a resource that a view renders.
+  // Each shows pending / error-with-request-id through <FormError> or its own status line.
+  'features/auth/SessionProvider.tsx': 'creates the session state; RequireVerified renders its loading/error states',
+  'features/auth/SignInPage.tsx': 'login form: mutation only, loads no data',
+  'features/auth/ForgotPasswordPage.tsx': 'form: mutation only, loads no data',
+  'features/auth/ResetPasswordPage.tsx': 'form: mutation only, loads no data',
+  'features/auth/VerifyEmailPage.tsx': 'one POST with its own pending/success/error states',
+  'features/auth/ResendVerificationForm.tsx': 'form: mutation only, loads no data',
+  'features/auth/ReauthDialog.tsx': 'form: mutation only, loads no data',
+  'features/auth/CheckEmailPage.tsx': 'reads the capability report only to adjust copy; states loading and unknown in the copy',
+  'features/jobs/JobStateActions.tsx': 'save/dismiss mutation only',
+  'features/jobs/ReportDialog.tsx': 'report mutation only',
+  'features/jobs/useJobList.ts': 'resource hook; OpportunitiesPage renders it through <DataView>',
+  'features/profile/PreferencesForm.tsx': 'form: mutation only; its data comes from ProfilePage <DataView>',
 }
 
 test('every data view goes through <DataView> (FR-UX-2)', () => {
@@ -152,4 +165,50 @@ test('negative control: DataView guard fires for resource readers and apiClient 
     null,
   )
   assert.equal(dataViewViolation('features/jobs/JobsPage.tsx', '// useResource( in a comment\nreturn <ul />'), null)
+})
+
+// ---- P1-T14 / P1-T24 guards -------------------------------------------------------------
+
+test('return-to values are read only through lib/nextPath.ts (toInternalPath, review note)', () => {
+  for (const { path, text } of sources) {
+    if (path === 'lib/nextPath.ts') continue
+    assert.doesNotMatch(stripComments(text), /\.get\(\s*['"]next['"]\s*\)/, path)
+  }
+})
+
+test('job strings reach the DOM only through <SafeText>/<SafeContent> (FR-SRC-7)', () => {
+  const jobViews = sources.filter((s) => s.path.startsWith('features/jobs/') && s.path.endsWith('.tsx'))
+  assert.ok(jobViews.length >= 5)
+  for (const { path, text } of jobViews) {
+    const code = stripComments(text)
+    // A bare JSX child {job.title} (not a prop value) would bypass the cleaning.
+    assert.doesNotMatch(code, /(?<![=\w])\{\s*job\.(?:title|company|locations|canonicalUrl|applyUrl)(?:\s*\}|\.join\b|\[)/, path)
+    for (const use of code.match(/(?:\w+=\{|[\w.]*\()?job\.description\b/g) ?? []) {
+      assert.match(use, /^(?:tree=\{|normalizeSafeTree\()job\.description$/, `${path}: ${use}`)
+    }
+  }
+})
+
+test('the hiring-probability phrase appears exactly once in src: the disclaimer (P1-T24 verify)', () => {
+  const phrase = new RegExp(['hiring', 'probability'].join(' ') + '|chance of (?:getting|being)', 'gi')
+  const all = walk(SRC)
+    .filter((p) => /\.(ts|tsx)$/.test(p))
+    .map((p) => ({ path: relative(SRC, p), text: readFileSync(p, 'utf8') }))
+  const hits = all.flatMap(({ path, text }) => (text.match(phrase) ?? []).map(() => path))
+  assert.deepEqual(hits, ['features/jobs/matchDisplay.ts'])
+})
+
+test('emailed tokens are sent in a JSON body, never interpolated into an API path', () => {
+  const auth = read('api/auth.ts')
+  assert.match(auth, /'\/auth\/verify-email', \{ body: \{ token \} \}/)
+  assert.match(auth, /'\/auth\/password\/reset', \{ body: \{ token, new_password/)
+  assert.doesNotMatch(auth, /apiPath`[^`]*\$\{token\}/)
+})
+
+test('negative control: the job-string guard fires on a bare child', () => {
+  const re = /(?<![=\w])\{\s*job\.(?:title|company|locations|canonicalUrl|applyUrl)(?:\s*\}|\.join\b|\[)/
+  assert.match('<h2>{job.title}</h2>', re)
+  assert.match('<p>{job.locations.join(", ")}</p>', re)
+  assert.doesNotMatch('<SafeText text={job.title} />', re)
+  assert.doesNotMatch('{job.locations.length > 0 && <x />}', re)
 })

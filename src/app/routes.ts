@@ -9,6 +9,12 @@ export type RouteId =
   | 'privacy'
   | 'admin'
   | 'sign-in'
+  | 'register'
+  | 'check-email'
+  | 'verify-email'
+  | 'forgot-password'
+  | 'reset-password'
+  | 'job-detail'
   | 'system'
   | 'not-found'
 
@@ -20,6 +26,8 @@ export interface RouteDef {
   readonly nav: { readonly index: string; readonly label: string } | null
   /** Development builds only (reference pages); production treats the path as not found. */
   readonly devOnly?: true
+  /** Parameterised route: `path` is documentation only, this pattern decides the match. */
+  readonly pattern?: RegExp
 }
 
 export const ROUTES: readonly RouteDef[] = [
@@ -29,6 +37,13 @@ export const ROUTES: readonly RouteDef[] = [
   { id: 'privacy', path: '/privacy', title: 'Privacy and data', nav: { index: '04', label: 'Privacy' } },
   { id: 'admin', path: '/admin', title: 'Administration', nav: { index: '05', label: 'Admin' } },
   { id: 'sign-in', path: '/sign-in', title: 'Sign in', nav: null },
+  { id: 'register', path: '/register', title: 'Create account', nav: null },
+  { id: 'check-email', path: '/check-email', title: 'Check your email', nav: null },
+  { id: 'verify-email', path: '/verify-email', title: 'Verify email', nav: null },
+  { id: 'forgot-password', path: '/forgot-password', title: 'Forgot password', nav: null },
+  { id: 'reset-password', path: '/reset-password', title: 'Reset password', nav: null },
+  // One URL-safe id segment (UUIDs in practice); anything else is not found.
+  { id: 'job-detail', path: '/opportunities/:id', title: 'Job', nav: null, pattern: /^\/opportunities\/([A-Za-z0-9_-]{1,64})$/ },
   { id: 'system', path: '/system/states', title: 'Interface states', nav: null, devOnly: true },
 ]
 
@@ -43,9 +58,17 @@ export function normalizePath(pathname: string): string {
 
 export function matchRoute(pathname: string, { includeDevRoutes = false }: { includeDevRoutes?: boolean } = {}): RouteDef {
   const path = normalizePath(pathname)
-  const route = ROUTES.find((candidate) => candidate.path === path)
+  const route = ROUTES.find((candidate) =>
+    candidate.pattern === undefined ? candidate.path === path : candidate.pattern.test(path),
+  )
   if (route === undefined || (route.devOnly === true && !includeDevRoutes)) return NOT_FOUND
   return route
+}
+
+/** The id segment of /opportunities/:id, or null. */
+export function jobIdFromPath(pathname: string): string | null {
+  const match = /^\/opportunities\/([A-Za-z0-9_-]{1,64})$/.exec(normalizePath(pathname))
+  return match?.[1] ?? null
 }
 
 export function documentTitle(route: RouteDef): string {
