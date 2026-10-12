@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from app.identity import schemas, service
 from app.identity.csrf import csrf_token
 from app.identity.sessions import (
+    COOKIE_NAME,
     IdentityRuntime,
     clear_session_cookie,
     runtime,
@@ -85,7 +86,7 @@ def login(
     body: schemas.LoginIn, request: Request, response: Response, rt: IdentityRuntime = _RT
 ) -> schemas.SessionOut:
     _no_store(response)
-    result = service.login(rt, request, body.email, body.password)
+    result = service.login(rt, request, body.email, body.password, request.cookies.get(COOKIE_NAME))
     set_session_cookie(response, result.token)
     return _session_out(rt, result.ctx, result.me)
 

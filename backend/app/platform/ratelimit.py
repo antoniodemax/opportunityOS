@@ -35,6 +35,7 @@ SCOPES: Final = frozenset(
         "auth_forgot_ip",
         "auth_verify_reset_ip",
         "auth_verify_reset_global",
+        "auth_login_global",
         "priv_deletion_status_ip",
         "read",
         "write",
@@ -62,7 +63,10 @@ LIMITS: Final = {
     "auth_forgot_email": Limit("auth_forgot_email", 3, 3600),
     "auth_forgot_ip": Limit("auth_forgot_ip", 5, 3600),
     "auth_verify_reset_ip": Limit("auth_verify_reset_ip", 10, 3600),
-    "auth_verify_reset_global": Limit("auth_verify_reset_global", 30, 60),
+    # Counts only WELL-FORMED but invalid tokens (RG2 M2); malformed ones are refused uncounted.
+    "auth_verify_reset_global": Limit("auth_verify_reset_global", 600, 60),
+    # Combined login/register/forgot/resend ceiling applied when per-IP limits are OFF (RG2 M3).
+    "auth_login_global": Limit("auth_login_global", 300, 60),
 }
 
 _HIT = text(
@@ -90,16 +94,25 @@ def aggregate_ip(raw: str) -> str | None:
     return str(addr)
 
 
-def trusted_client_ip(headers: dict[str, str], trusted_secret: str) -> str | None:
-    """Client IP from X-Forwarded-For ONLY when X-Edge-Auth verifies (API_SPEC 1.7)."""
+def edge_verified(headers: dict[str, str], trusted_secret: str) -> bool:
+    """True only when the edge's shared-secret header matches (constant-time)."""
     if not trusted_secret:
-        return None
+        return False
     presented = headers.get("x-edge-auth", "")
-    if not hmac.compare_digest(presented.encode(), trusted_secret.encode()):
+    return hmac.compare_digest(presented.encode(), trusted_secret.encode())
+
+
+def trusted_client_ip(headers: dict[str, str], trusted_secret: str) -> str | None:
+    """Client IP from X-Forwarded-For ONLY when X-Edge-Auth verifies (API_SPEC 1.7).
+
+    The RIGHT-MOST entry is used: it is the one the trusted hop appended; everything to its
+    left came from the client and can be spoofed (RG2 M4).
+    """
+    if not edge_verified(headers, trusted_secret):
         return None
     forwarded = headers.get("x-forwarded-for", "")
-    first = forwarded.split(",")[0] if forwarded else ""
-    return aggregate_ip(first) if first else None
+    last = forwarded.split(",")[-1].strip() if forwarded else ""
+    return aggregate_ip(last) if last else None
 
 
 class Limiter:

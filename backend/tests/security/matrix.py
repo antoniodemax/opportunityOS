@@ -24,9 +24,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from app.identity import repo as identity_repo
+from app.jobs import repo as jobs_repo
 from app.platform.db import create_db_engine, session_factory
 from app.platform.errors import NotFound
 from app.platform.tenancy import RequestContext, TenantScope, scoped_transaction
+from app.profile import repo as profile_repo
+from app.profile import schemas as profile_schemas
+from app.profile import service as profile_service
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
@@ -158,6 +162,181 @@ RESOURCES: dict[str, MatrixResource] = {
         identity_repo.get_own_acceptance,
     ),
 }
+
+
+# --- P1-T12 profile resources -------------------------------------------------------------------
+# Facts are created, read, updated and deleted through ``app.profile.service`` (the route layer
+# calls exactly these). ``profiles`` is 1:1 with the user (key = user_id), so its row id is the
+# owner's user id and its operations are the scoped single-row repository paths.
+
+_FACT_SAMPLES: dict[str, tuple[dict[str, object], dict[str, object]]] = {
+    "skills": ({"name": "Python"}, {"name": "Changed"}),
+    "experiences": (
+        {"title": "Dev", "company": "Acme", "start_date": "2020-01-01"},
+        {"title": "Changed"},
+    ),
+    "educations": ({"institution": "Uni"}, {"institution": "Changed"}),
+    "projects": ({"name": "P", "url": "https://p.example"}, {"name": "Changed"}),
+    "credentials": ({"name": "C"}, {"name": "Changed"}),
+    "links": ({"label": "L", "url": "https://l.example"}, {"label": "Changed"}),
+}
+
+
+def _create_profile(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    scope = scope_for(owner)
+    with scoped_transaction(db.factory("app_api"), scope) as session:
+        profile_service.update_preferences(
+            session, scope, profile_schemas.PreferencesPatch(headline="Original")
+        )
+    return owner
+
+
+def _profile_snapshot(db: Db, owner: uuid.UUID) -> object:
+    found = _admin_rows(db, f"SELECT * FROM public.profiles WHERE user_id = '{owner}'")  # noqa: S608
+    return found[0] if found else None
+
+
+def _fact_resource(collection: str) -> MatrixResource:
+    create_body, update_body = _FACT_SAMPLES[collection]
+
+    def create(db: Db, owner: uuid.UUID) -> uuid.UUID:
+        add_user(db, owner)
+        scope = scope_for(owner)
+        body = profile_schemas.IN_MODELS[collection].model_validate(create_body)
+        with scoped_transaction(db.factory("app_api"), scope) as session:
+            return profile_service.create_fact(session, scope, collection, body).id
+
+    def read(session: Session, scope: TenantScope, row_id: uuid.UUID) -> object:
+        return profile_service.get_fact(session, scope, collection, row_id)
+
+    def update(session: Session, scope: TenantScope, row_id: uuid.UUID) -> object:
+        patch = profile_schemas.PATCH_MODELS[collection].model_validate(update_body)
+        return profile_service.update_fact(session, scope, collection, row_id, patch)
+
+    def delete(session: Session, scope: TenantScope, row_id: uuid.UUID) -> object:
+        profile_service.delete_fact(session, scope, collection, row_id)
+        return None
+
+    table = f"public.{profile_schemas.TABLES[collection]}"
+    return MatrixResource(
+        table, create, _snapshot(profile_schemas.TABLES[collection]), read, update, delete
+    )
+
+
+RESOURCES.update(
+    {
+        "public.profiles": MatrixResource(
+            "public.profiles",
+            _create_profile,
+            _profile_snapshot,
+            profile_repo.get_profile_row,
+            profile_repo.touch_profile_row,
+            profile_repo.delete_profile_row,
+        ),
+        **{
+            f"public.{profile_schemas.TABLES[c]}": _fact_resource(c)
+            for c in profile_schemas.COLLECTIONS
+        },
+    }
+)
+
+
+# --- P1-T19/T20 jobs resources -------------------------------------------------------------------
+# Rows are written through ``app.jobs.repo`` (the service layer calls exactly these). The two
+# composite-key tables (job_user_states, match_results) use the job id as the row id; each test
+# inserts its own job, so the job id identifies user A's row. app_api has no UPDATE/DELETE on
+# job_reports, so its update/delete operations are the scoped lookup that precedes any write.
+
+
+def _create_job(db: Db) -> uuid.UUID:
+    job_id = uuid.uuid4()
+    with db.conn("app_migrator") as conn, conn.begin():
+        conn.execute(
+            text(
+                "INSERT INTO public.jobs (id, source_id, source_job_id, title, company, "
+                "canonical_url, fetched_at, last_seen_at, raw_hash, dedup_key) SELECT :id, s.id, "
+                ":sj, 'Engineer', 'Acme', 'https://jobicy.com/jobs/1', now(), now(), :h, 'k' "
+                "FROM public.sources s WHERE s.key = 'jobicy'"
+            ),
+            {"id": job_id, "sj": job_id.hex, "h": secrets.token_bytes(32)},
+        )
+    return job_id
+
+
+def _job_snapshot(table: str) -> Callable[[Db, uuid.UUID], object]:
+    def snap(db: Db, job_id: uuid.UUID) -> object:
+        found = _admin_rows(db, f"SELECT * FROM public.{table} WHERE job_id = '{job_id}'")  # noqa: S608
+        return tuple(found) if found else None
+
+    return snap
+
+
+def _create_state(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    job_id = _create_job(db)
+    scope = scope_for(owner)
+    with scoped_transaction(db.factory("app_api"), scope) as session:
+        jobs_repo.set_state(session, scope, job_id, saved=True, dismissed=False)
+    return job_id
+
+
+def _create_report(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    job_id = _create_job(db)
+    scope = scope_for(owner)
+    with scoped_transaction(db.factory("app_api"), scope) as session:
+        row = jobs_repo.create_report(session, scope, job_id, "spam", None)
+    return uuid.UUID(str(row["id"]))
+
+
+def _create_match(db: Db, owner: uuid.UUID) -> uuid.UUID:
+    add_user(db, owner)
+    job_id = _create_job(db)
+    scope = scope_for(owner)
+    with scoped_transaction(db.factory("app_api"), scope) as session:
+        jobs_repo.store_match(
+            session,
+            scope,
+            job_id,
+            algo_version="fit-1",
+            profile_revision=0,
+            job_raw_hash=secrets.token_bytes(32),
+            fit_score=None,
+            components=[],
+            eligibility={"overall": "unknown", "constraints": []},
+        )
+    return job_id
+
+
+RESOURCES.update(
+    {
+        "public.job_user_states": MatrixResource(
+            "public.job_user_states",
+            _create_state,
+            _job_snapshot("job_user_states"),
+            jobs_repo.get_state,
+            jobs_repo.update_own_state,
+            jobs_repo.delete_own_state,
+        ),
+        "public.job_reports": MatrixResource(
+            "public.job_reports",
+            _create_report,
+            _snapshot("job_reports"),
+            jobs_repo.get_report,
+            jobs_repo.get_report,
+            jobs_repo.get_report,
+        ),
+        "public.match_results": MatrixResource(
+            "public.match_results",
+            _create_match,
+            _job_snapshot("match_results"),
+            jobs_repo.get_match_row,
+            jobs_repo.get_match_row,
+            jobs_repo.delete_own_match,
+        ),
+    }
+)
 
 
 class Mode(StrEnum):

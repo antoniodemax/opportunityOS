@@ -374,3 +374,13 @@ def get_own_acceptance(session: Session, scope: TenantScope, acceptance_id: uuid
     if row is None:
         raise NotFound()
     return uuid.UUID(str(row[0]))
+
+
+def token_verify(session: Session, purpose: str, token_hash: bytes) -> bool:
+    """Read-only definer ``token_verify`` (no proof; boolean only, 3.6)."""
+    return bool(
+        session.execute(
+            text("SELECT public.token_verify(:p, :h)").bindparams(bindparam("h", type_=BYTEA)),
+            {"p": purpose, "h": token_hash},
+        ).scalar_one()
+    )

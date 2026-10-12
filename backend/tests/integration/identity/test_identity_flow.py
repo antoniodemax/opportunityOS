@@ -53,7 +53,7 @@ def test_register_verify_login_session_logout_and_replay(ienv: IdentityEnv) -> N
         register_and_verify(ienv, client, "alice@example.test")
         r = client.post(
             "/api/v1/auth/login",
-            json={"email": "Alice@Example.test ", "password": PASSWORD},
+            json={"email": "Alice@Example.test", "password": PASSWORD},
             headers=headers(),
         )
         assert r.status_code == 200, r.text
@@ -485,3 +485,182 @@ def test_ciphertext_copied_into_another_row_is_refused(ienv: IdentityEnv) -> Non
     assert row[0] == "dead"
     assert row[1] is True
     assert len(outbox.messages) == 1  # only the genuine job was delivered
+
+
+# --- RG2 fixes --------------------------------------------------------------------------------
+
+
+def _buckets(ienv: IdentityEnv, scope: str) -> int:
+    rows = ienv.db.run(
+        "postgres",
+        "SELECT COALESCE(sum(count), 0) FROM public.rate_limit_buckets WHERE scope = :s",
+        s=scope,
+    )
+    return int(rows[0][0])
+
+
+def test_uninvited_request_for_an_existing_email_sends_no_notice(ienv: IdentityEnv) -> None:
+    """RG2 L1: invite is checked before existence; the response stays identical."""
+    with ienv.client() as client:
+        first = _register(client, "q@example.test", ienv.invite())
+        none = _register(client, "q@example.test", None)
+        bad = _register(client, "q@example.test", "C" * 22)
+    assert first == none == bad
+    jobs = ienv.db.run("app_worker", "SELECT payload->>'template' FROM public.background_jobs")
+    assert [j[0] for j in jobs] == ["verify_email"]
+
+
+def test_malformed_tokens_are_400_and_uncounted_well_formed_invalid_are_counted(
+    ienv: IdentityEnv,
+) -> None:
+    """RG2 M2."""
+    from app.identity.tokens import new_token
+
+    with ienv.client() as client:
+        for bad in ("x", "a" * 42, "!" * 43):
+            r = client.post("/api/v1/auth/verify-email", json={"token": bad}, headers=headers())
+            assert r.status_code == 400
+        r = client.post(
+            "/api/v1/auth/password/reset",
+            json={"token": "x", "new_password": "a long new passphrase 1"},
+            headers=headers(),
+        )
+        assert r.status_code == 400
+        assert _buckets(ienv, "auth_verify_reset_global") == 0
+        for _ in range(2):
+            r = client.post(
+                "/api/v1/auth/verify-email", json={"token": new_token()[0]}, headers=headers()
+            )
+            assert r.status_code == 400
+        r = client.post(
+            "/api/v1/auth/password/reset",
+            json={"token": new_token()[0], "new_password": "a long new passphrase 1"},
+            headers=headers(),
+        )
+        assert r.status_code == 400
+    assert _buckets(ienv, "auth_verify_reset_global") == 3
+
+
+def test_reauth_counts_failures_only(ienv: IdentityEnv) -> None:
+    """RG2 M1: five successful reauths after login are not limited."""
+    with ienv.client() as client:
+        register_and_verify(ienv, client, "s@example.test")
+        csrf = login(client, "s@example.test")
+        for _ in range(6):
+            r = client.post(
+                "/api/v1/auth/reauth", json={"password": PASSWORD}, headers=headers(csrf)
+            )
+            assert r.status_code == 204, r.text
+
+
+def test_reauth_failures_over_the_limit_revoke_the_session(ienv: IdentityEnv) -> None:
+    with ienv.client() as client:
+        register_and_verify(ienv, client, "t@example.test")
+        csrf = login(client, "t@example.test")  # 1 login attempt on the shared key
+        codes = [
+            client.post(
+                "/api/v1/auth/reauth", json={"password": "wrong wrong wrong"}, headers=headers(csrf)
+            ).status_code
+            for _ in range(5)
+        ]
+        assert codes == [401, 401, 401, 401, 429]
+        assert client.get("/api/v1/auth/session").status_code == 401
+
+
+def test_global_auth_ceiling_counts_when_ip_limits_are_off(ienv: IdentityEnv) -> None:
+    """RG2 M3: no verified edge header -> login/register/forgot/resend share one ceiling."""
+    with ienv.client() as client:
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "u@example.test", "password": "x" * 12},
+            headers=headers(),
+        )
+        client.post(
+            "/api/v1/auth/password/forgot", json={"email": "u@example.test"}, headers=headers()
+        )
+        client.post(
+            "/api/v1/auth/resend-verification", json={"email": "u@example.test"}, headers=headers()
+        )
+        _register(client, "u@example.test", None)
+    assert _buckets(ienv, "auth_login_global") == 4
+
+
+@pytest.mark.parametrize("email", ["a\u0000@example.test", "a@exa\u0007mple.test", "a b@x.test"])
+@pytest.mark.parametrize(
+    "route", ["/auth/login", "/auth/password/forgot", "/auth/resend-verification"]
+)
+def test_control_characters_in_email_are_422(ienv: IdentityEnv, email: str, route: str) -> None:
+    """RG2 M5."""
+    payload: dict[str, str] = {"email": email}
+    if route == "/auth/login":
+        payload["password"] = "x" * 12
+    with ienv.client() as client:
+        r = client.post(f"/api/v1{route}", json=payload, headers=headers())
+    assert r.status_code == 422
+    assert _buckets(ienv, "auth_login_email") + _buckets(ienv, "auth_login_global") == 0
+
+
+def test_cross_origin_request_never_reaches_the_session_lookup(
+    ienv: IdentityEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RG2 L6: the origin check runs before resolve_context / session_touch."""
+    import app.identity.sessions as sessions_mod
+
+    with ienv.client() as client:
+        register_and_verify(ienv, client, "v@example.test")
+        csrf = login(client, "v@example.test")
+        called: list[int] = []
+        original = sessions_mod.resolve_context
+        monkeypatch.setattr(
+            sessions_mod, "resolve_context", lambda req: called.append(1) or original(req)
+        )
+        r = client.post("/api/v1/auth/logout", headers=headers(csrf, "https://evil.example"))
+        assert r.status_code == 403
+        assert called == []
+        ok = client.post("/api/v1/auth/logout", headers=headers(csrf))
+        assert ok.status_code == 204
+        assert called == [1]
+
+
+def test_login_revokes_a_presented_session(ienv: IdentityEnv) -> None:
+    """RG2 L7."""
+    with ienv.client() as client:
+        register_and_verify(ienv, client, "w@example.test")
+        login(client, "w@example.test")
+        old = client.cookies.get("__Host-session")
+        login(client, "w@example.test")
+    rows = ienv.db.run("postgres", "SELECT count(*), count(revoked_at) FROM public.sessions")
+    assert rows == [(2, 1)]
+    with ienv.client() as replay:
+        replay.cookies.set("__Host-session", str(old))
+        assert replay.get("/api/v1/auth/session").status_code == 401
+
+
+def test_cli_invite_and_gate_key_writes_are_audited(ienv: IdentityEnv) -> None:
+    """RG2 L2: owner-CLI writes land in the system audit chain via audit_append_cli."""
+    from app.cli import gate_key_retire, gate_key_rotate
+    from sqlalchemy import create_engine, pool
+
+    ienv.invite()
+    engine = create_engine(ienv.db.url("app_migrator"), poolclass=pool.NullPool)
+    try:
+        spec = gate_key_rotate(engine)
+        gate_key_retire(engine, int(spec.split(":")[0]))
+    finally:
+        engine.dispose()
+    rows = ienv.db.run(
+        "app_api", "SELECT action FROM public.audit_events WHERE scope = 'system' ORDER BY seq"
+    )
+    assert [r[0] for r in rows] == [
+        "admin.invite_created",
+        "admin.gate_key_rotated",
+        "admin.gate_key_retired",
+    ]
+
+
+def test_meta_features_registration_mode_comes_from_the_database(ienv: IdentityEnv) -> None:
+    """RG2 L4."""
+    with ienv.client() as client:
+        assert client.get("/api/v1/meta/features").json()["registration_mode"] == "invite_only"
+        ienv.db.admin("UPDATE public.system_settings SET registration_mode = 'closed'")
+        assert client.get("/api/v1/meta/features").json()["registration_mode"] == "closed"

@@ -129,13 +129,13 @@ def test_unknown_route_is_404_in_error_format(tclient: TestClient) -> None:
 def test_unhandled_exception_is_generic_500_with_request_id_only(tclient: TestClient) -> None:
     response = tclient.get("/t/boom", headers={"X-Request-Id": "req-500-aaaa1111"})
     assert response.status_code == 500
-    assert response.headers["X-Request-Id"] == "req-500-aaaa1111"
+    rid = response.headers["X-Request-Id"]  # untrusted client id replaced (RG2 M7)
     body = response.json()
     assert body == {
         "error": {
             "code": "INTERNAL_ERROR",
             "message": body["error"]["message"],
-            "request_id": "req-500-aaaa1111",
+            "request_id": rid,
         }
     }
     assert MARKER not in response.text

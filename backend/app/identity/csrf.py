@@ -48,6 +48,18 @@ def request_origin(request: Request) -> str | None:
     return _origin_of(referer) if referer else None
 
 
+def check_origin(request: Request, *, allowed_origins: frozenset[str]) -> None:
+    """Fetch-Metadata + Origin/Referer part; needs no session, so it runs BEFORE the session
+    lookup and ``session_touch`` (RG2 L6): a cross-origin request never slides a session."""
+    if request.method.upper() not in UNSAFE_METHODS:
+        return
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        raise AppError("CSRF_FAILED")
+    origin = request_origin(request)
+    if origin is None or origin not in {o.lower() for o in allowed_origins}:
+        raise AppError("CSRF_FAILED")
+
+
 def check_unsafe_request(
     request: Request,
     *,
@@ -57,11 +69,7 @@ def check_unsafe_request(
 ) -> None:
     if request.method.upper() not in UNSAFE_METHODS:
         return
-    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
-        raise AppError("CSRF_FAILED")
-    origin = request_origin(request)
-    if origin is None or origin not in {o.lower() for o in allowed_origins}:
-        raise AppError("CSRF_FAILED")
+    check_origin(request, allowed_origins=allowed_origins)
     if authenticated_session is None:
         content_type = request.headers.get("content-type", "")
         if content_type.split(";")[0].strip().lower() != "application/json":

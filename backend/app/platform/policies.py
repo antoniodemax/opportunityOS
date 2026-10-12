@@ -59,6 +59,13 @@ def current_context(request: Request) -> RequestContext | None:
     return resolve_context(request)
 
 
+def origin_guard(request: Request) -> None:
+    """CSRF origin/Fetch-Metadata check, declared before ``current_context`` (RG2 L6)."""
+    from app.identity.csrf import check_origin
+
+    check_origin(request, allowed_origins=request.app.state.settings.origins)
+
+
 def _csrf(request: Request, ctx: RequestContext | None) -> None:
     from app.identity.csrf import check_unsafe_request
 
@@ -118,6 +125,7 @@ def _make_dependency(p: Policy) -> Callable[..., None]:
 
     def enforce(
         request: Request,
+        _origin: None = Depends(origin_guard),
         ctx: RequestContext | None = Depends(current_context),  # noqa: B008
     ) -> None:
         _check(p, request, ctx)

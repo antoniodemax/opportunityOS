@@ -8,11 +8,15 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 _STRICT = ConfigDict(extra="forbid", str_max_length=512)
+# One address shape for every email input: no whitespace, NUL or other control characters
+# (RG2 M5); a violation is 422 before any limiter or database call.
+_CTL = r"\x00-\x1f\x7f"
+EMAIL_PATTERN = rf"^[^@\s{_CTL}]+@[^@\s{_CTL}]+\.[^@\s{_CTL}]+$"
 
 
 class RegisterIn(BaseModel):
     model_config = _STRICT
-    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    email: str = Field(min_length=3, max_length=254, pattern=EMAIL_PATTERN)
     password: str = Field(min_length=1, max_length=256)
     terms_version: str = Field(min_length=1, max_length=32)
     privacy_version: str = Field(min_length=1, max_length=32)
@@ -26,12 +30,12 @@ class TokenIn(BaseModel):
 
 class EmailIn(BaseModel):
     model_config = _STRICT
-    email: str = Field(min_length=3, max_length=254)
+    email: str = Field(min_length=3, max_length=254, pattern=EMAIL_PATTERN)
 
 
 class LoginIn(BaseModel):
     model_config = _STRICT
-    email: str = Field(min_length=3, max_length=254)
+    email: str = Field(min_length=3, max_length=254, pattern=EMAIL_PATTERN)
     password: str = Field(min_length=1, max_length=256)
 
 

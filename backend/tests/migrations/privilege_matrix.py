@@ -105,6 +105,61 @@ EXPECTED_TABLES: dict[str, TablePrivileges] = {
     "public.rate_limit_buckets": {  # SEC-DB-18: no app-role privilege at all
         "limiter_owner": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
     },
+    # 0004_profile (P1-T12; DATABASE_SCHEMA 2.1 "profiles, profile_*" row; purge_owner: SELECT
+    # and DELETE on every U/C table for delete_user, P1-T21).
+    **{
+        f"public.{table}": {
+            "app_api": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+            "app_worker": frozenset({"SELECT"}),
+            "purge_owner": frozenset({"SELECT", "DELETE"}),
+        }
+        for table in (
+            "profiles",
+            "profile_skills",
+            "profile_experiences",
+            "profile_educations",
+            "profile_projects",
+            "profile_credentials",
+            "profile_links",
+        )
+    },
+    # 0005_sources_jobs (P1-T17/T19/T20; DATABASE_SCHEMA 2.1 rows sources, source_runs, jobs,
+    # job_tombstones, job_user_states, match_results, job_reports; owner roles purge_owner and
+    # admin_owner). Column grants in EXPECTED_COLUMNS.
+    "public.sources": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT"}),
+        "admin_owner": frozenset({"SELECT", "UPDATE"}),
+    },
+    "public.source_runs": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT", "INSERT", "UPDATE"}),  # no DELETE (M-3)
+        "purge_owner": frozenset({"DELETE"}),
+    },
+    "public.jobs": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT", "INSERT", "UPDATE"}),
+        "admin_owner": frozenset({"SELECT", "UPDATE", "DELETE"}),
+    },
+    "public.job_tombstones": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT"}),
+        "admin_owner": frozenset({"INSERT"}),
+    },
+    "public.job_user_states": {
+        "app_api": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+        "app_worker": frozenset({"SELECT"}),
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
+    "public.match_results": {
+        "app_api": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+        "app_worker": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
+    "public.job_reports": {
+        "app_api": frozenset({"SELECT", "INSERT"}),  # no worker access at all
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
 }
 
 
@@ -113,6 +168,25 @@ def _cols(privilege: str, *columns: str) -> frozenset[tuple[str, str]]:
 
 
 EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
+    # 0005_sources_jobs: the worker updates only scheduler/health state on sources; owner roles
+    # read and write only the columns their definers touch (DATABASE_SCHEMA 2.1).
+    "public.sources": {
+        "app_worker": _cols(
+            "UPDATE",
+            "next_run_at",
+            "last_success_at",
+            "last_error_at",
+            "consecutive_failures",
+            "last_pass_at",
+            "last_status_at",
+            "consecutive_deferrals",
+        ),
+    },
+    "public.source_runs": {"purge_owner": _cols("SELECT", "id", "status", "started_at")},
+    "public.job_reports": {
+        "admin_owner": _cols("SELECT", "id", "status")
+        | _cols("UPDATE", "status", "resolved_by_principal", "resolved_at"),
+    },
     "public.background_jobs": {
         "app_api": _cols(
             "INSERT", "id", "type", "payload", "sealed_secret", "dedupe_key", "run_at"

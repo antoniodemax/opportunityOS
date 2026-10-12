@@ -17,7 +17,8 @@ import os
 import secrets
 import socket
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import text
@@ -51,6 +52,17 @@ MAINTENANCE_INTERVAL_S = 3600.0
 _RNG = secrets.SystemRandom()
 
 
+@dataclass(frozen=True)
+class ScheduledTask:
+    """Inline scheduled work (DATABASE_SCHEMA 6.1 "Scheduled maintenance"): the worker cannot
+    enqueue its own jobs, so periodic tasks such as ingestion (P1-T17) run in the loop. The
+    task owns its transactions and must be idempotent and restart-safe."""
+
+    name: str
+    interval_s: float
+    run: Callable[[], object]
+
+
 def default_worker_id() -> str:
     host = socket.gethostname()[:40] or "host"
     return f"{host}:{os.getpid()}:{secrets.token_hex(4)}"
@@ -70,6 +82,7 @@ class Worker:
         heartbeat: Path | None = None,
         clock: Clock | None = None,
         rng: Uniform = _RNG.uniform,
+        scheduled: Sequence[ScheduledTask] = (),
     ) -> None:
         self.factory = factory
         self.handlers = handlers
@@ -83,6 +96,8 @@ class Worker:
         self.rng = rng
         self._stop = threading.Event()
         self._last_maintenance: float | None = None
+        self.scheduled = tuple(scheduled)
+        self._last_scheduled: dict[str, float] = {}
 
     # --- control ------------------------------------------------------------------------------
 
@@ -162,6 +177,22 @@ class Worker:
             limits = run_rate_limit_purge(session)
         log_event(logger, logging.INFO, "worker.rate_limits_purged", count=limits)
 
+    def run_scheduled(self) -> None:
+        """Run every due scheduled task; a failing task is logged (class only) and retried at
+        its next interval, never stopping the loop or the other tasks."""
+        for task in self.scheduled:
+            now = self.clock.monotonic()
+            last = self._last_scheduled.get(task.name)
+            if last is not None and now - last < task.interval_s:
+                continue
+            self._last_scheduled[task.name] = now
+            try:
+                task.run()
+            except Exception as exc:
+                log_event(
+                    logger, logging.ERROR, "worker.scheduled_failed", job_type=task.name, exc=exc
+                )
+
     def _beat(self) -> None:
         if self.heartbeat is not None:
             self.heartbeat.write_text(str(self.clock.time_ms()), encoding="ascii")
@@ -170,6 +201,7 @@ class Worker:
         """Sweep, claim one batch and run it. Returns the number of jobs processed."""
         if self.maintenance_due():
             self.maintenance()
+        self.run_scheduled()
         with transaction(self.factory) as session:
             swept = sweep_expired(session)
         if swept:

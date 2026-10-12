@@ -26,6 +26,7 @@ x-runtime-env: &runtime_env
   SMTP_HOST: ${SMTP_HOST:-}
   SMTP_PORT: ${SMTP_PORT:-1025}
   SMTP_FROM: ${SMTP_FROM:-}
+  SMTP_TLS: ${SMTP_TLS:-none}
   ADMIN_API_ENABLED: ${ADMIN_API_ENABLED:-false}
   PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:5173}
 
@@ -155,6 +156,8 @@ services:
       <<: *runtime_env
       # P1-T09: worker-only private half of the sealing pair; never K_GATE*, CSRF or pepper.
       EMAIL_SEAL_PRIVATE_KEY: ${EMAIL_SEAL_PRIVATE_KEY:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       DATABASE_URL: postgresql+psycopg://app_worker:${APP_WORKER_DB_PASSWORD:?APP_WORKER_DB_PASSWORD is required}@db:5432/opportunity
     # P1-T07: the polling worker (ADR 0005). It runs the code baked into the image (no source
     # mount, so CI and dev behave alike; rebuild with `docker compose build api` after changes).

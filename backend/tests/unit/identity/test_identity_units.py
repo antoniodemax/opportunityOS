@@ -76,6 +76,11 @@ def _worker_env(name: str) -> dict[str, str]:
         "EMAIL_ADAPTER": "smtp",
         "SMTP_HOST": "smtp.mail.internal",
         "SMTP_FROM": "noreply@opportunity.internal",
+        "SMTP_TLS": "starttls",
+        "SMTP_USERNAME": "mailer",
+        "SMTP_PASSWORD": strong_secret(),
+        "ALLOWED_ORIGINS": "https://app.opportunity.internal",
+        "PUBLIC_APP_URL": "https://app.opportunity.internal",
         "EMAIL_SEAL_PRIVATE_KEY": generate_keypair()[1],
     }
 
@@ -246,8 +251,8 @@ def test_link_field_is_dropped_from_any_other_logger() -> None:
 @pytest.mark.sec("SEC-RL-05")
 def test_forwarded_ip_trusted_only_with_the_edge_secret() -> None:
     secret = strong_secret()
-    hdrs = {"x-forwarded-for": "203.0.113.9, 10.0.0.1", "x-edge-auth": secret}
-    assert trusted_client_ip(hdrs, secret) == "203.0.113.9"
+    hdrs = {"x-forwarded-for": "10.0.0.1, 203.0.113.9", "x-edge-auth": secret}
+    assert trusted_client_ip(hdrs, secret) == "203.0.113.9"  # right-most = appended by the edge
     assert trusted_client_ip({**hdrs, "x-edge-auth": "wrong"}, secret) is None
     assert trusted_client_ip({"x-forwarded-for": "203.0.113.9"}, secret) is None
     assert trusted_client_ip(hdrs, "") is None  # no secret configured: per-IP limits off
@@ -276,3 +281,108 @@ def test_csrf_token_is_bound_to_the_session() -> None:
     a, b = uuid.uuid4(), uuid.uuid4()
     assert csrf_token(s, a) != csrf_token(s, b)
     assert csrf_token(s, a) == csrf_token(s, a)
+
+
+@pytest.mark.sec("SEC-RL-05")
+def test_spoofed_forwarded_prefix_is_ignored() -> None:
+    """RG2 M4: a client-supplied X-Forwarded-For prefix never chooses the limiter key."""
+    secret = strong_secret()
+    spoofed = {"x-forwarded-for": "1.2.3.4, 198.51.100.20", "x-edge-auth": secret}
+    other = {"x-forwarded-for": "5.6.7.8, 198.51.100.20", "x-edge-auth": secret}
+    assert trusted_client_ip(spoofed, secret) == trusted_client_ip(other, secret)
+    assert trusted_client_ip(spoofed, secret) == "198.51.100.20"
+
+
+# --- RG2 settings fixes (M3, M6, L3, L5) -------------------------------------------------------
+
+
+def test_deployed_settings_refuse_plain_smtp(deployed_env: Callable[..., None]) -> None:
+    deployed_env(SMTP_TLS="none")
+    with pytest.raises(SettingsError, match="SMTP_TLS must be starttls or implicit"):
+        load_settings("api")
+
+
+def test_worker_requires_smtp_credentials(
+    set_env: Callable[..., None], deployed_env_name: str
+) -> None:
+    env = _worker_env(deployed_env_name)
+    del env["SMTP_PASSWORD"]
+    set_env(**env)
+    with pytest.raises(SettingsError, match="SMTP_USERNAME and SMTP_PASSWORD"):
+        load_settings("worker")
+
+
+@pytest.mark.parametrize(
+    "var", ["SMTP_PASSWORD", "EMAIL_SEAL_PRIVATE_KEY_OLD", "email_seal_private"]
+)
+def test_api_refuses_worker_only_secrets(deployed_env: Callable[..., None], var: str) -> None:
+    deployed_env(**{var: "x" * 40})
+    with pytest.raises(SettingsError, match=f"{var.upper()} must not be present"):
+        load_settings("api")
+
+
+@pytest.mark.parametrize(
+    ("var", "value", "message"),
+    [
+        ("ALLOWED_ORIGINS", "http://app.opportunity.internal", "ALLOWED_ORIGINS must list https"),
+        ("PUBLIC_APP_URL", "http://app.opportunity.internal", "PUBLIC_APP_URL must be an https"),
+    ],
+)
+def test_deployed_urls_must_be_https(
+    deployed_env: Callable[..., None], var: str, value: str, message: str
+) -> None:
+    deployed_env(**{var: value})
+    with pytest.raises(SettingsError, match=message):
+        load_settings("api")
+
+
+def test_ip_limits_off_is_a_startup_warning_in_deployed_envs(
+    deployed_env: Callable[..., None], caplog: pytest.LogCaptureFixture
+) -> None:
+    deployed_env()
+    with caplog.at_level(logging.WARNING, logger="app.platform.settings"):
+        load_settings("api")
+    assert any(
+        getattr(r, "event", "") == "settings.ip_limits_off:trusted_proxy_secret_unset"
+        for r in caplog.records
+    )
+
+
+def test_smtp_starttls_verifies_certificates_and_logs_in_after_tls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ssl
+
+    from app.email import smtp as smtp_mod
+
+    calls: list[str] = []
+
+    class FakeSMTP:
+        def __init__(self, *a: object, **k: object) -> None:
+            calls.append("connect")
+
+        def __enter__(self) -> FakeSMTP:
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            return None
+
+        def starttls(self, context: ssl.SSLContext) -> None:
+            assert context.verify_mode == ssl.CERT_REQUIRED
+            assert context.check_hostname
+            calls.append("starttls")
+
+        def login(self, user: str, password: str) -> None:
+            calls.append("login")
+
+        def send_message(self, msg: object) -> None:
+            calls.append("send")
+
+    monkeypatch.setattr(smtp_mod.smtplib, "SMTP", FakeSMTP)
+    sender = smtp_mod.SmtpSender(
+        "smtp.x", 587, "a@x.test", tls="starttls", username="u", password="p" * 20
+    )
+    sender.send(EmailMessage(to="b@x.test", subject="s", body="b"))
+    assert calls == ["connect", "starttls", "login", "send"]
+    with pytest.raises(ValueError, match="TLS"):
+        smtp_mod.SmtpSender("h", 25, "a@x.test", tls="none", username="u", password="p")

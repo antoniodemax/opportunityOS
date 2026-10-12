@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import os
 import secrets
 import sys
 import uuid
 
-from sqlalchemy import Engine, create_engine, pool, text
+from sqlalchemy import Connection, Engine, create_engine, pool, text
 
 from app.email.seal import generate_keypair
 from app.identity.passwords import PasswordHasher, password_problem
@@ -55,10 +56,26 @@ def _pepper() -> str:
     return pepper
 
 
+def _audit_cli(
+    conn: Connection,
+    action: str,
+    *,
+    subject_type: str | None = None,
+    subject_id: uuid.UUID | None = None,
+    details: dict[str, int] | None = None,
+) -> None:
+    """Owner-CLI audit event in the ``system`` chain via ``audit_append_cli`` (RG2 L2)."""
+    conn.execute(
+        text("SELECT public.audit_append_cli(:a, 'success', :st, :sid, NULL, CAST(:d AS jsonb))"),
+        {"a": action, "st": subject_type, "sid": subject_id, "d": json.dumps(details or {})},
+    )
+
+
 def create_invite(engine: Engine, *, email: str | None, days: int, pepper: str) -> str:
     if not 1 <= days <= MAX_INVITE_DAYS:
         raise CliError(f"--days must be 1..{MAX_INVITE_DAYS}")
     code = new_invite_code()
+    invite_id = uuid.uuid4()
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -67,12 +84,15 @@ def create_invite(engine: Engine, *, email: str | None, days: int, pepper: str) 
                 "make_interval(days => :d))"
             ),
             {
-                "id": uuid.uuid4(),
+                "id": invite_id,
                 "h": invite_hash(code, pepper),
                 "e": None if email is None else normalize_email(email),
                 "p": uuid.uuid4(),  # owner CLI principal (no admin user may exist yet)
                 "d": days,
             },
+        )
+        _audit_cli(
+            conn, "admin.invite_created", subject_type="registration_invite", subject_id=invite_id
         )
     return code
 
@@ -136,6 +156,7 @@ def gate_key_rotate(engine: Engine) -> str:
             text("INSERT INTO public.gate_keys (key_id, key) VALUES (:id, :k)"),
             {"id": key_id, "k": key},
         )
+        _audit_cli(conn, "admin.gate_key_rotated", details={"count": key_id})
     return f"{key_id}:{key.hex()}"
 
 
@@ -148,6 +169,8 @@ def gate_key_retire(engine: Engine, key_id: int) -> None:
             ),
             {"id": key_id},
         ).first()
+        if done is not None:
+            _audit_cli(conn, "admin.gate_key_retired", details={"count": key_id})
     if done is None:
         raise CliError("no such unretired key")
 

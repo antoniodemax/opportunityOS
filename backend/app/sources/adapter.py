@@ -261,7 +261,7 @@ class PassResult:
     """
 
     outcome: PassOutcome
-    items: list[dict[str, Any]] = field(default_factory=list)
+    items: list[Any] = field(default_factory=list)  # untrusted: may hold non-objects
     pages: int = 0
     http_statuses: list[int] = field(default_factory=list)
     restarted: bool = False

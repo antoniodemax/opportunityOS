@@ -77,6 +77,22 @@ _ENTRIES: Final[tuple[TableEntry, ...]] = (
     TableEntry("public.system_settings", Ownership.S),
     TableEntry("public.gate_keys", Ownership.S),
     TableEntry("public.rate_limit_buckets", Ownership.S),
+    # 0004_profile (P1-T12): all class C with denormalized user_id (DATABASE_SCHEMA 4).
+    TableEntry("public.profiles", Ownership.C, "user_id", models=("Profile",)),
+    TableEntry("public.profile_skills", Ownership.C, "user_id", models=("ProfileSkill",)),
+    TableEntry("public.profile_experiences", Ownership.C, "user_id", models=("ProfileExperience",)),
+    TableEntry("public.profile_educations", Ownership.C, "user_id", models=("ProfileEducation",)),
+    TableEntry("public.profile_projects", Ownership.C, "user_id", models=("ProfileProject",)),
+    TableEntry("public.profile_credentials", Ownership.C, "user_id", models=("ProfileCredential",)),
+    TableEntry("public.profile_links", Ownership.C, "user_id", models=("ProfileLink",)),
+    # 0005_sources_jobs (P1-T17/T19/T20; DATABASE_SCHEMA 5.1-5.7).
+    TableEntry("public.sources", Ownership.G),
+    TableEntry("public.source_runs", Ownership.S),
+    TableEntry("public.jobs", Ownership.G),
+    TableEntry("public.job_tombstones", Ownership.G),
+    TableEntry("public.job_user_states", Ownership.C, "user_id", models=("JobUserState",)),
+    TableEntry("public.job_reports", Ownership.C, "user_id", models=("JobReport",)),
+    TableEntry("public.match_results", Ownership.C, "user_id", models=("MatchResultRow",)),
 )
 
 TABLES: Final = MappingProxyType({e.name: e for e in _ENTRIES})

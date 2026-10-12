@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     smtp_host: str | None = None
     smtp_port: int = 1025
     smtp_from: str | None = None
+    # RG2 M6: transport security for SMTP. "none" (plain) is allowed only in development/test
+    # (Mailpit); staging/production need "starttls" or "implicit" (both verify certificates).
+    smtp_tls: Literal["none", "starttls", "implicit"] = "none"
+    # Worker-only SMTP credentials (the API never sends mail and refuses SMTP_PASSWORD).
+    smtp_username: str | None = None
+    smtp_password: SecretStr = SecretStr("")
 
     admin_api_enabled: bool = False
 
@@ -188,8 +194,15 @@ def _gate_vars_present() -> list[str]:
     )
 
 
-def _private_seal_key_present() -> bool:
-    return any(k.upper() == "EMAIL_SEAL_PRIVATE_KEY" and v for k, v in os.environ.items())
+def _api_forbidden_vars() -> list[str]:
+    """Worker-only secrets the API refuses, matched case-insensitively (RG2 L5, M6)."""
+    return sorted(
+        {
+            k.upper()
+            for k, v in os.environ.items()
+            if v and (k.upper().startswith("EMAIL_SEAL_PRIVATE") or k.upper() == "SMTP_PASSWORD")
+        }
+    )
 
 
 def _identity_checks(raw: Settings, role: Role, problems: list[str]) -> dict[str, object]:
@@ -199,8 +212,8 @@ def _identity_checks(raw: Settings, role: Role, problems: list[str]) -> dict[str
 
     updates: dict[str, object] = {}
     if role == "api":
-        if _private_seal_key_present():
-            problems.append("EMAIL_SEAL_PRIVATE_KEY must not be present in the API environment")
+        for name in _api_forbidden_vars():
+            problems.append(f"{name} must not be present in the API environment")
         gate = raw.k_gate_current.get_secret_value()
         if gate:
             try:
@@ -309,6 +322,22 @@ def load_settings(role: Role = "api") -> Settings:
             problems.append("EMAIL_ADAPTER=outbox is DEV-ONLY")
         if raw.email_adapter == "smtp" and not raw.email_configured:
             problems.append("SMTP_HOST and SMTP_FROM are required when EMAIL_ADAPTER=smtp")
+        if raw.email_adapter == "smtp" and raw.smtp_tls == "none":
+            problems.append("SMTP_TLS must be starttls or implicit (plain SMTP is DEV-ONLY)")
+        if (
+            role == "worker"
+            and raw.email_adapter == "smtp"
+            and not (raw.smtp_username and raw.smtp_password.get_secret_value())
+        ):
+            problems.append("SMTP_USERNAME and SMTP_PASSWORD are required for the worker")
+        # RG2 L3: browser-facing origins and emailed links are https outside local envs.
+        if any(not o.startswith("https://") for o in raw.origins) or not raw.origins:
+            problems.append("ALLOWED_ORIGINS must list https origins only")
+        if not raw.public_app_url.startswith("https://"):
+            problems.append("PUBLIC_APP_URL must be an https URL")
+        if role == "api" and not raw.ip_limits_enabled:
+            # RG2 M3: not fatal (documented degradation), but never silent.
+            log_event(logger, logging.WARNING, "settings.ip_limits_off:trusted_proxy_secret_unset")
         if raw.admin_api_enabled and not ADMIN_TOTP_IMPLEMENTED:
             problems.append("ADMIN_API_ENABLED=true is refused until admin TOTP exists")
 

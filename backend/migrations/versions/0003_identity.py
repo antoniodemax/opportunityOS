@@ -71,6 +71,7 @@ RATE_LIMIT_SCOPES = (
     "auth_forgot_ip",
     "auth_verify_reset_ip",
     "auth_verify_reset_global",
+    "auth_login_global",
     "priv_deletion_status_ip",
     "read",
     "write",
@@ -651,6 +652,15 @@ BEGIN
   SELECT s.registration_mode INTO v_mode FROM public.system_settings s WHERE s.id;
   IF v_mode IS NULL OR v_mode = 'closed' THEN
     RETURN 'closed';
+  END IF;
+  -- Invite first (RG2 L1): an uninvited request never reaches the exists branch, so it
+  -- triggers no account-exists notice. Checked here, consumed below in the same transaction.
+  IF v_mode = 'invite_only' AND NOT EXISTS (
+       SELECT 1 FROM public.registration_invites i
+        WHERE i.code_hash = p_invite_code_hash AND i.consumed_at IS NULL
+          AND i.expires_at > v_now
+          AND (i.email_normalized IS NULL OR i.email_normalized = p_email_normalized)) THEN
+    RETURN 'invite_rejected';
   END IF;
   IF EXISTS (SELECT 1 FROM public.users u WHERE u.email_normalized = p_email_normalized) THEN
     RETURN 'exists';

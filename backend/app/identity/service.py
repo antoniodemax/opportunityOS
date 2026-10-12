@@ -4,9 +4,17 @@ Equal work (SEC-AUTH-10): every registration branch hashes the password with the
 parameters; login verifies against a dummy hash for unknown users. Argon2 runs outside any
 database transaction (the semaphore can make it wait; a pooled connection must not be held).
 Rate-limit hits commit in their own transaction BEFORE the guarded work, so a 429 cannot roll
-its own count back. The login/reauth limiter counts ATTEMPTS per submitted normalized email
-(a superset of failures: the increment-only definer has no read path, so a pre-check that
-does not count is impossible without one).
+its own count back.
+
+Limiter decisions (RG2, API_SPEC 1.7):
+- login counts ATTEMPTS per submitted normalized email BEFORE Argon2 (bounds CPU; the
+  increment-only definer has no read path, so a non-counting pre-check is impossible);
+- reauth counts FAILURES only, on the shared login key; when that key is over its limit the
+  failing session is revoked and 429 returned, so a stolen session cannot keep guessing;
+- verify/reset: a malformed token is refused with 400 before any limiter and is not counted;
+  the global ``auth_verify_reset_global`` ceiling counts only well-formed but invalid tokens;
+- when per-IP limits are off (no verified edge header) login/register/forgot/resend share the
+  global ``auth_login_global`` ceiling.
 """
 
 from __future__ import annotations
@@ -70,8 +78,27 @@ def enforce_limits(rt: IdentityRuntime, hits: Iterable[tuple[str, str, str]]) ->
 
 
 def _ip_hits(rt: IdentityRuntime, request: Request, scope: str) -> list[tuple[str, str, str]]:
+    """Per-IP hit when the client IP is trusted; otherwise the global auth ceiling (RG2 M3)."""
     ip = client_ip(rt, request)
-    return [(scope, "ip", ip)] if ip else []
+    if ip:
+        return [(scope, "ip", ip)]
+    if scope in _GLOBAL_WHEN_NO_IP:
+        return [("auth_login_global", "global", "auth")]
+    return []
+
+
+_GLOBAL_WHEN_NO_IP = frozenset(
+    {"auth_login_ip", "auth_register_ip", "auth_forgot_ip", "auth_resend_ip"}
+)
+
+
+def _invalid_token(rt: IdentityRuntime) -> AppError:
+    """A well-formed token that matched nothing: counted on the global ceiling (RG2 M2)."""
+    try:
+        enforce_limits(rt, [("auth_verify_reset_global", "global", "verify_reset")])
+    except RateLimited as exc:
+        return exc
+    return BadRequest()
 
 
 def _check_password(password: str, field: str = "password") -> None:
@@ -162,23 +189,17 @@ def register(
 
 
 def verify_email(rt: IdentityRuntime, request: Request, token: str) -> None:
-    enforce_limits(
-        rt,
-        [
-            ("auth_verify_reset_global", "global", "verify_reset"),
-            *_ip_hits(rt, request, "auth_verify_reset_ip"),
-        ],
-    )
     token_hash = parse_token(token)
     if token_hash is None:
-        raise BadRequest()
+        raise BadRequest()  # malformed: refused before any limiter, not counted (RG2 M2)
+    enforce_limits(rt, _ip_hits(rt, request, "auth_verify_reset_ip"))
     with transaction(rt.factory) as session:
         proof = rt.minter.mint("email_verify_complete", PresessionBinding(), (token_hash.hex(),))
         outcome = repo.email_verify_complete(session, token_hash, proof)
     if outcome == "denied":
         raise _denied("email_verify_complete")
     if outcome != "ok":
-        raise BadRequest()
+        raise _invalid_token(rt)
 
 
 def _issue_token(rt: IdentityRuntime, purpose: str, template: str, norm: str) -> None:
@@ -219,17 +240,15 @@ def forgot_password(rt: IdentityRuntime, request: Request, email: str) -> dict[s
 
 
 def reset_password(rt: IdentityRuntime, request: Request, token: str, new_password: str) -> None:
-    enforce_limits(
-        rt,
-        [
-            ("auth_verify_reset_global", "global", "verify_reset"),
-            *_ip_hits(rt, request, "auth_verify_reset_ip"),
-        ],
-    )
-    _check_password(new_password, "new_password")
     token_hash = parse_token(token)
     if token_hash is None:
-        raise BadRequest()
+        raise BadRequest()  # malformed: refused before any limiter, not counted (RG2 M2)
+    _check_password(new_password, "new_password")
+    enforce_limits(rt, _ip_hits(rt, request, "auth_verify_reset_ip"))
+    with transaction(rt.factory) as session:
+        valid = repo.token_verify(session, "reset_password", token_hash)
+    if not valid:  # no Argon2 work for a token that cannot succeed
+        raise _invalid_token(rt)
     new_hash = rt.hasher.hash(new_password)
     with transaction(rt.factory) as session:
         proof = rt.minter.mint("password_reset_complete", PresessionBinding(), (token_hash.hex(),))
@@ -237,7 +256,7 @@ def reset_password(rt: IdentityRuntime, request: Request, token: str, new_passwo
     if outcome == "denied":
         raise _denied("password_reset_complete")
     if outcome != "ok":
-        raise BadRequest()
+        raise _invalid_token(rt)
 
 
 # --- Login, logout, session, reauth (P1-T10) ------------------------------------------------------
@@ -264,7 +283,35 @@ def _fail(rt: IdentityRuntime, event: str, norm: str) -> AppError:
     return AppError("INVALID_CREDENTIALS")
 
 
-def login(rt: IdentityRuntime, request: Request, email: str, password: str) -> LoginResult:
+def _revoke_presented(rt: IdentityRuntime, presented: str | None) -> None:
+    """RG2 L7: a session cookie presented at login is revoked (no session fixation/stacking)."""
+    token_hash = parse_token(presented) if presented else None
+    if token_hash is None:
+        return
+    with transaction(rt.factory) as session:
+        row = repo.session_lookup(session, token_hash)
+        if row is None:
+            return
+        old = RequestContext(
+            user_id=row.user_id,
+            role=row.role,
+            session_id=row.session_id,
+            email_verified=row.email_verified,
+            reauth_at=row.reauth_at,
+        )
+        set_principal_gucs(session, old)
+        repo.session_revoke(
+            session, old.session_id, rt.minter.mint("session_revoke", old, (str(old.session_id),))
+        )
+
+
+def login(
+    rt: IdentityRuntime,
+    request: Request,
+    email: str,
+    password: str,
+    presented_token: str | None = None,
+) -> LoginResult:
     norm = normalize_email(email)
     enforce_limits(
         rt, [("auth_login_email", "email", norm), *_ip_hits(rt, request, "auth_login_ip")]
@@ -273,6 +320,7 @@ def login(rt: IdentityRuntime, request: Request, email: str, password: str) -> L
     ok = rt.hasher.verify(password, None if user is None else user.password_hash)
     if user is None or not ok or user.status != "active":
         raise _fail(rt, "login_failed", norm)
+    _revoke_presented(rt, presented_token)
     raw_token, token_hash = new_token()
     session_id = uuid.uuid4()
     ctx = RequestContext(
@@ -329,12 +377,18 @@ def reauth(
 ) -> RequestContext:
     own = me(rt, ctx)
     norm = own.email_normalized
-    # reauth failures share the login counter (D9).
-    enforce_limits(rt, [("auth_login_email", "email", norm)])
     user = _lookup(rt, norm)
     ok = rt.hasher.verify(password, None if user is None else user.password_hash)
     if user is None or not ok or user.user_id != ctx.user_id:
-        raise _fail(rt, "reauth_failed", norm)
+        failure = _fail(rt, "reauth_failed", norm)
+        # Failures only, on the shared login key (D9, RG2 M1). Over the limit, the session that
+        # is guessing is revoked, so further guesses need a fresh (attempt-counted) login.
+        try:
+            enforce_limits(rt, [("auth_login_email", "email", norm)])
+        except RateLimited:
+            logout(rt, ctx)
+            raise
+        raise failure
     with scoped_transaction(rt.factory, TenantScope.of(ctx)) as session:
         reauth_at = repo.session_set_reauth(session, rt.minter.mint("session_set_reauth", ctx))
         if reauth_at is None:

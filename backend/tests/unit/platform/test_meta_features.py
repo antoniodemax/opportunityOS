@@ -23,7 +23,8 @@ def test_features_shape_and_no_auth(client: TestClient) -> None:
     assert response.headers["Cache-Control"] == "no-store"
     body = response.json()
     assert set(body) == {"registration_mode", "email", "admin_api", "ip_limits", "ai"}
-    assert body["registration_mode"] == "invite_only"
+    # RG2 L4: the mode comes from system_settings; with no database it is reported closed.
+    assert body["registration_mode"] == "closed"
     assert body["email"] is False
     assert body["ai"] is False
     for key in ("email", "admin_api", "ip_limits", "ai"):
@@ -54,9 +55,9 @@ def test_features_email_false_with_outbox_adapter_even_if_smtp_set(set_env: Env)
     assert _features()["email"] is False
 
 
-def test_features_registration_mode_reflects_setting(set_env: Env) -> None:
-    set_env(REGISTRATION_MODE="closed")
-    assert _features()["registration_mode"] == "closed"
+def test_features_registration_mode_ignores_the_env_setting(set_env: Env) -> None:
+    set_env(REGISTRATION_MODE="invite_only")
+    assert _features()["registration_mode"] == "closed"  # no database row readable
 
 
 def test_features_ip_limits_present_in_staging(staging_env: Env) -> None:

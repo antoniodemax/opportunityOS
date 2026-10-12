@@ -35,6 +35,9 @@ SETTING_ENV_NAMES = (
     "PUBLIC_APP_URL",
     "PASSWORD_HASH_CONCURRENCY",
     "TRUSTED_PROXY_SECRET",
+    "SMTP_TLS",
+    "SMTP_USERNAME",
+    "SMTP_PASSWORD",
     # Present in ../.env for Compose and the DB harness; refused by Settings in the runtime
     # environment, so they are removed before every create_app() (RG1 review L3).
     "APP_MIGRATOR_DB_PASSWORD",
@@ -107,6 +110,9 @@ def _valid_deployed(app_env: str) -> dict[str, str]:
         "EMAIL_ADAPTER": "smtp",
         "SMTP_HOST": "smtp.mail.internal",
         "SMTP_FROM": "noreply@opportunity.internal",
+        "SMTP_TLS": "starttls",
+        "ALLOWED_ORIGINS": "https://app.opportunity.internal",
+        "PUBLIC_APP_URL": "https://app.opportunity.internal",
     }
 
 

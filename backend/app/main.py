@@ -85,6 +85,25 @@ async def _validation_handler(_: Request, exc: Exception) -> Response:
     return error_response("VALIDATION_ERROR", context.get_request_id(), details)
 
 
+def _registration_mode(app: FastAPI) -> str:
+    rt = getattr(app.state, "identity", None)
+    if rt is None:
+        return "closed"
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.platform.db import transaction
+
+    try:
+        with transaction(rt.factory) as session:
+            mode = session.execute(
+                text("SELECT registration_mode FROM public.system_settings WHERE id")
+            ).scalar_one_or_none()
+    except SQLAlchemyError:
+        return "closed"
+    return str(mode) if mode in ("closed", "invite_only", "open") else "closed"
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging()  # structured handler first, so settings warnings are formatted
     settings = settings or load_settings()
@@ -132,7 +151,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(AppError, _app_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_handler)
-    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(
+        RequestContextMiddleware, edge_secret=settings.trusted_proxy_secret.get_secret_value()
+    )
 
     # async: never waits for a worker thread, so an Argon2 burst cannot starve it (SEC-AUTH-09).
     @app.get("/healthz", include_in_schema=False, dependencies=[policy(Policy.PUBLIC)])
@@ -154,7 +175,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def meta_features(response: Response) -> dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
         features: dict[str, Any] = {
-            "registration_mode": settings.registration_mode,
+            # RG2 L4: the database row is the source of truth (user_register enforces it); the
+            # env value is ignored here. Unknown (no database / unreadable) reports "closed".
+            "registration_mode": _registration_mode(app),
             "email": settings.email_configured,
             "admin_api": settings.admin_api_enabled,
             "ai": False,  # no Phase 1 feature uses an AI key
@@ -168,5 +191,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from app.identity.api import router as identity_router
 
     api_v1.include_router(identity_router)
+    from app.profile.api import router as profile_router
+
+    api_v1.include_router(profile_router)
+    from app.jobs.api import router as jobs_router
+
+    api_v1.include_router(jobs_router)
     app.include_router(api_v1)
     return app
