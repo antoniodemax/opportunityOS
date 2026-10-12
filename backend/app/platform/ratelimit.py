@@ -67,6 +67,8 @@ LIMITS: Final = {
     "auth_verify_reset_global": Limit("auth_verify_reset_global", 600, 60),
     # Combined login/register/forgot/resend ceiling applied when per-IP limits are OFF (RG2 M3).
     "auth_login_global": Limit("auth_login_global", 300, 60),
+    # EP-PRIV-05 (P1-T21): only when per-IP limits are on; else the 256-bit token suffices.
+    "priv_deletion_status_ip": Limit("priv_deletion_status_ip", 10, 3600),
 }
 
 _HIT = text(

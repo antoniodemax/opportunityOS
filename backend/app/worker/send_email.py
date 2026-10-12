@@ -56,7 +56,11 @@ ELIGIBLE: dict[str, Callable[[Recipient], bool]] = {
     "deletion_status": lambda r: r.status == "deletion_requested",
 }
 
-_PATHS = {"verify_email": "/verify-email", "reset_password": "/reset-password"}
+_PATHS = {
+    "verify_email": "/verify-email",
+    "reset_password": "/reset-password",
+    "deletion_status": "/deletion-status",
+}
 _SUBJECTS = {
     "verify_email": "Confirm your email address",
     "reset_password": "Reset your password",
@@ -76,6 +80,12 @@ def build_message(template: str, to: str, token: str | None, base_url: str) -> E
             "Someone asked to create an Opportunity OS account with this email address, which "
             "already has one. If it was you, sign in or reset your password. Otherwise ignore "
             "this message."
+        )
+    elif template == "deletion_status" and link is not None:
+        body = (
+            "We received your request to delete your Opportunity OS account. Your data will be "
+            "deleted after a short grace period. You can check the status of the request here "
+            f"(the link works for 60 days):\n\n{link}\n"
         )
     elif link is not None:
         body = f"Open this link to continue (it expires soon and works once):\n\n{link}\n"

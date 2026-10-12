@@ -15,6 +15,7 @@ from logging.config import fileConfig
 import app.audit.models
 import app.identity.models
 import app.jobs.models
+import app.privacy.models
 import app.profile.models
 import app.queue.models  # noqa: F401  (register every model on Base.metadata for M-drift)
 from alembic import context

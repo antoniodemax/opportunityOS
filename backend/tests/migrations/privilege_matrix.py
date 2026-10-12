@@ -160,6 +160,11 @@ EXPECTED_TABLES: dict[str, TablePrivileges] = {
         "app_api": frozenset({"SELECT", "INSERT"}),  # no worker access at all
         "purge_owner": frozenset({"SELECT", "DELETE"}),
     },
+    # 0007_privacy (P1-T21; DATABASE_SCHEMA 2.1, 6.3): no app-role privilege at all.
+    "public.deletion_requests": {
+        "identity_owner": frozenset({"INSERT"}),
+        "purge_owner": frozenset({"SELECT", "UPDATE"}),
+    },
 }
 
 
@@ -258,6 +263,10 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
             "reauth_at",
         ),
     },
+    # 0007_privacy: identity_owner reads the status columns only (deletion_status_lookup).
+    "public.deletion_requests": {
+        "identity_owner": _cols("SELECT", "status", "status_token_hash", "requested_at"),
+    },
     "public.one_time_tokens": {
         "app_api": _cols(
             "SELECT", "id", "user_id", "purpose", "expires_at", "consumed_at", "created_at"
@@ -322,6 +331,11 @@ EXPECTED_DEFINERS: dict[str, tuple[str, frozenset[str]]] = {
         frozenset({"app_api"}),
     ),
     "public.rate_limit_purge()": ("limiter_owner", frozenset({"app_worker"})),
+    # 0007_privacy (DATABASE_SCHEMA 2.4, 3.6, 6.3)
+    f"public.user_set_status(text, bytea, {_CTX})": ("identity_owner", frozenset({"app_api"})),
+    "public.deletion_status_lookup(bytea)": ("identity_owner", frozenset({"app_api"})),
+    "public.delete_user(uuid)": ("purge_owner", frozenset({"app_worker"})),
+    "public.deletion_sla_status()": ("purge_owner", frozenset({"app_worker"})),
 }
 
 

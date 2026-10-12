@@ -93,6 +93,9 @@ _ENTRIES: Final[tuple[TableEntry, ...]] = (
     TableEntry("public.job_user_states", Ownership.C, "user_id", models=("JobUserState",)),
     TableEntry("public.job_reports", Ownership.C, "user_id", models=("JobReport",)),
     TableEntry("public.match_results", Ownership.C, "user_id", models=("MatchResultRow",)),
+    # 0007_privacy (P1-T21; DATABASE_SCHEMA 6.3): keyed by the audit principal, not user_id, so
+    # the row survives the purge; no personal data; definer access only.
+    TableEntry("public.deletion_requests", Ownership.S),
 )
 
 TABLES: Final = MappingProxyType({e.name: e for e in _ENTRIES})

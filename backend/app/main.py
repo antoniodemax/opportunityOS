@@ -228,5 +228,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from app.jobs.api import router as jobs_router
 
     api_v1.include_router(jobs_router)
+    from app.privacy.api import router as privacy_router
+
+    api_v1.include_router(privacy_router)
     app.include_router(api_v1)
     return app

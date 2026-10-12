@@ -8,6 +8,7 @@ Called in the SAME transaction as the token insert. ``payload`` carries only non
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
@@ -26,7 +27,9 @@ def enqueue_email(
     user_id: uuid.UUID | None,
     email_normalized: str,
     token: str | None,
+    extra: Mapping[str, str] | None = None,
 ) -> uuid.UUID:
+    """``extra``: further non-secret ids for the payload (``deletion_request_id``, P1-T21)."""
     job_id = uuid.uuid4()
     sealed = seal(
         public_key,
@@ -39,5 +42,9 @@ def enqueue_email(
             issued_at=datetime.now(UTC),
         ),
     )
-    payload = {"template": template, "user_id": None if user_id is None else str(user_id)}
+    payload: dict[str, str | None] = {
+        **(extra or {}),
+        "template": template,
+        "user_id": None if user_id is None else str(user_id),
+    }
     return enqueue(session, SEND_EMAIL, payload, job_id=job_id, sealed_secret=sealed)

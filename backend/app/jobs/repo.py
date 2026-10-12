@@ -422,3 +422,37 @@ def delete_own_match(session: Session, scope: TenantScope, job_id: uuid.UUID) ->
     session.execute(
         delete(_MATCHES).where(owned_by(_MATCHES.c.user_id, scope), _MATCHES.c.job_id == job_id)
     )
+
+
+# --- Export (P1-T21, FR-PRIV-1): the caller's own states and reports, match cache excluded ------
+
+
+def export_states(session: Session, scope: TenantScope) -> list[dict[str, Any]]:
+    rows = session.execute(
+        select(
+            JobUserState.job_id,
+            JobUserState.saved_at,
+            JobUserState.dismissed_at,
+            JobUserState.updated_at,
+        )
+        .where(owned_by(JobUserState.user_id, scope))
+        .order_by(JobUserState.updated_at, JobUserState.job_id)
+    ).all()
+    return [dict(r._mapping) for r in rows]
+
+
+def export_reports(session: Session, scope: TenantScope) -> list[dict[str, Any]]:
+    rows = session.execute(
+        select(
+            JobReport.id,
+            JobReport.job_id,
+            JobReport.reason,
+            JobReport.note,
+            JobReport.status,
+            JobReport.created_at,
+            JobReport.resolved_at,
+        )
+        .where(owned_by(JobReport.user_id, scope))
+        .order_by(JobReport.created_at, JobReport.id)
+    ).all()
+    return [dict(r._mapping) for r in rows]

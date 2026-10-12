@@ -252,3 +252,37 @@ def report_job(
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def export_user_data(session: Session, scope: TenantScope) -> dict[str, Any]:
+    """Jobs part of the user's export (P1-T21): saved/dismissed states and own reports. The
+    match cache is derived data and is excluded (FR-PRIV-1)."""
+    return {
+        "job_states": [
+            {
+                "job_id": str(r["job_id"]),
+                "saved": r["saved_at"] is not None,
+                "saved_at": _iso(r["saved_at"]),
+                "dismissed": r["dismissed_at"] is not None,
+                "dismissed_at": _iso(r["dismissed_at"]),
+                "updated_at": _iso(r["updated_at"]),
+            }
+            for r in repo.export_states(session, scope)
+        ],
+        "job_reports": [
+            {
+                "id": str(r["id"]),
+                "job_id": str(r["job_id"]),
+                "reason": r["reason"],
+                "note": r["note"],
+                "status": r["status"],
+                "created_at": _iso(r["created_at"]),
+                "resolved_at": _iso(r["resolved_at"]),
+            }
+            for r in repo.export_reports(session, scope)
+        ],
+    }

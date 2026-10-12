@@ -176,6 +176,11 @@ class Worker:
         with transaction(self.factory) as session:
             limits = run_rate_limit_purge(session)
         log_event(logger, logging.INFO, "worker.rate_limits_purged", count=limits)
+        # P1-T21 (M-3): stale-deletion SLA monitor, counts only; WARNING when non-zero.
+        from app.privacy.worker import check_deletion_sla
+
+        with transaction(self.factory) as session:
+            check_deletion_sla(session)
 
     def run_scheduled(self) -> None:
         """Run every due scheduled task; a failing task is logged (class only) and retried at

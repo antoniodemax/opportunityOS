@@ -54,6 +54,20 @@ def email_sender(settings: Settings) -> EmailSender:
     return OutboxSender(settings.app_env)  # refuses outside development/test
 
 
+def deletion_ledger_path(settings: Settings) -> Path | None:
+    """P1-T21: the ledger lives outside the database. Local runs default to a file under the
+    system temp directory; staging/production must set DELETION_LEDGER_PATH (else None, and
+    ``delete_account`` retries without purging)."""
+    if settings.deletion_ledger_path:
+        return Path(settings.deletion_ledger_path)
+    if settings.is_local:
+        import tempfile
+
+        return Path(tempfile.gettempdir()) / "opportunity-os" / "deletion-ledger.jsonl"
+    log_event(logger, logging.WARNING, "worker.deletion_ledger_unconfigured")
+    return None
+
+
 def ingestion_task(
     factory: sessionmaker[Session], heartbeat: Callable[[], None] | None = None
 ) -> ScheduledTask:
@@ -89,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
             private_key=settings.email_seal_private_key.get_secret_value(),
             sender=email_sender(settings),
             base_url=settings.public_app_url,
+            ledger_path=deletion_ledger_path(settings),
         ),
         batch_size=args.batch,
         poll_interval=args.poll_interval,

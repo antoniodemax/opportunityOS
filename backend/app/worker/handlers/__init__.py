@@ -3,7 +3,7 @@
 A handler receives a ``JobContext`` and does its work in ``ctx.session``, the transaction the
 worker commits together with the ``succeeded`` transition; it must not commit itself, must be
 idempotent (delivery is at-least-once) and raises ``JobError`` with a stable code on failure.
-Later tasks add ``send_email`` (P1-T09), ``delete_account`` (P1-T21) and ingestion (P1-T17).
+Handlers: ``purge_expired``, ``send_email`` (P1-T09), ``delete_account`` (P1-T21).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -57,8 +58,11 @@ def run_rate_limit_purge(session: Session) -> int:
 
 
 def purge_expired(ctx: JobContext) -> None:
-    """Manual (owner-CLI-enqueued) run of the same maintenance the loop runs inline; P1-T21 adds
-    the ``deletion_sla_status`` check."""
+    """Manual (owner-CLI-enqueued) run of the same maintenance the loop runs inline, including
+    the ``deletion_sla_status`` check (P1-T21)."""
+    from app.privacy.worker import check_deletion_sla
+
+    check_deletion_sla(ctx.session)
     counts = run_retention_purge(ctx.session)
     auth = run_auth_purge(ctx.session)
     limits = run_rate_limit_purge(ctx.session)
@@ -81,9 +85,22 @@ HANDLERS: Mapping[str, Handler] = {
 
 
 def build_handlers(
-    *, private_key: str, sender: EmailSender, base_url: str
+    *,
+    private_key: str,
+    sender: EmailSender,
+    base_url: str,
+    ledger_path: Path | None = None,
 ) -> Mapping[str, Handler]:
-    """The worker's handler table with the configured email sender (P1-T09)."""
+    """The worker's handler table with the configured email sender (P1-T09) and the deletion
+    ledger (P1-T21; without a ledger ``delete_account`` retries and never purges)."""
+    from app.privacy.ledger import FileLedger
+    from app.privacy.worker import DELETE_ACCOUNT, DeleteAccountHandler
     from app.worker.send_email import SendEmailHandler
 
-    return {**HANDLERS, "send_email": SendEmailHandler(private_key, sender, base_url)}
+    return {
+        **HANDLERS,
+        "send_email": SendEmailHandler(private_key, sender, base_url),
+        DELETE_ACCOUNT: DeleteAccountHandler(
+            None if ledger_path is None else FileLedger(ledger_path)
+        ),
+    }

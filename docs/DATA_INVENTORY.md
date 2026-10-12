@@ -48,6 +48,8 @@ Not stored in Phase 1: raw one-time tokens or full emailed links in any table an
 | Error monitor (Phase 5) | O | PII scrubbing configured before enabling; disclosed processor |
 | Database backups / manual `pg_dump` copies | contain P2/P3 | managed-host backups follow provider retention; any manual dump is disclosed in the privacy notice and deleted per schedule; erased users reappear after restore unless the deletion ledger (outside the DB) is replayed |
 | CI artifacts | must be synthetic only | no real personal data in CI or traces |
+| Deletion ledger (P1-T21; `DELETION_LEDGER_PATH`, worker only) | P1 (SHA-256 of the audit principal id; no user id, no email) | one JSON line `{audit_principal_hash, completed_at}` appended by the worker before the purge commits; kept OUTSIDE the restored database (local default: a file under the system temp dir in development/test; staging/production must point it at storage not restored with the DB, else deletion jobs retry without purging); replayed by the owner CLI after a restore (drill: Phase 5) |
+| Account export (P1-T21, EP-PRIV-03) | P2/P3 (streamed to the user, not stored) | JSON attachment: account (email, created, verified, status), profile + preferences, job states, own reports, policy acceptances; no hashes, tokens, audit principal or match cache; `Cache-Control: no-store`; 3 per user per day; audited `privacy.export`. Export and deletion SLAs are PROVISIONAL (U-7) |
 
 ## Open legal items affecting this file
 U-1 processors, U-4 retention, U-7 data-subject rights and deadlines, U-9 pseudonymous audit rows, U-10 third-party personal data in job text (default applied: emails and phone numbers stripped from stored job text). Kenya DPA assessment is OPEN (DECISIONS.md D-005).

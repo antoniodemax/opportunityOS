@@ -50,8 +50,22 @@ class IdentityEnv:
         r = rows[0]
         return r[0], r[1], r[2], None if r[3] is None else bytes(r[3])
 
+    def token_from_job_template(self, template: str) -> str:
+        """Token of the newest ``send_email`` job with this template (P1-T21)."""
+        rows = self.db.run(
+            "app_worker",
+            "SELECT id, payload, sealed_secret FROM public.background_jobs "
+            "WHERE type = 'send_email' AND payload->>'template' = :t "
+            "ORDER BY created_at DESC LIMIT 1",
+            t=template,
+        )
+        return self._open(rows[0][0], rows[0][1], None if rows[0][2] is None else bytes(rows[0][2]))
+
     def token_from_latest_job(self) -> str:
         job_id, _type, payload, sealed = self.latest_job()
+        return self._open(job_id, payload, sealed)
+
+    def _open(self, job_id: uuid.UUID, payload: dict[str, object], sealed: bytes | None) -> str:
         created = self.db.run(
             "app_worker", "SELECT created_at FROM public.background_jobs WHERE id = :i", i=job_id
         )[0][0]

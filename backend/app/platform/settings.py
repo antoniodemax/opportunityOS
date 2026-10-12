@@ -105,6 +105,11 @@ class Settings(BaseSettings):
     # Shared secret the edge rewrite adds as X-Edge-Auth; unset = per-IP limits OFF (D9).
     trusted_proxy_secret: SecretStr = SecretStr("")
 
+    # P1-T21: append-only deletion ledger OUTSIDE the database (DATABASE_SCHEMA 6.3). Worker
+    # only. Empty: a local default in development/test; elsewhere delete_account never purges
+    # (retries with LEDGER_UNCONFIGURED) until it is set to storage not restored with the DB.
+    deletion_ledger_path: str = ""
+
     # Runtime role connection (app_api for the API, app_worker for the worker). Optional until
     # P1-T03 wires the engine; never the migrator or superuser role.
     database_url: SecretStr | None = None
