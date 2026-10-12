@@ -292,3 +292,80 @@ def test_policy_acceptance_history_is_own_only(ienv: IdentityEnv) -> None:
         assert len(b.get("/api/v1/me/policy-acceptances").json()["items"]) == 2
     with ienv.client() as anon:
         assert anon.get("/api/v1/me/policy-acceptances").status_code == 401
+
+
+# --- T21 review fixes (L-2, L-4) -------------------------------------------------------------
+
+
+def test_concurrent_deletion_requests_give_one_202_and_one_409(
+    ienv: IdentityEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L-2: the second request of a racing pair waits for the first and gets 409, never 500."""
+    import threading
+    import time
+
+    from app.privacy import service as privacy_service
+
+    with ienv.client() as first:
+        csrf = _signed_in(ienv, first, "race@example.test")
+        _reauth(first, csrf)
+        cookie = str(first.cookies.get("__Host-session"))
+        real = privacy_service.repo.user_set_status
+        barrier = threading.Barrier(2)
+        calls = {"n": 0}
+        lock = threading.Lock()
+
+        def racing(*args: object, **kwargs: object) -> object:
+            with lock:
+                calls["n"] += 1
+                me = calls["n"]
+            barrier.wait(timeout=30)  # both requests passed the session and policy checks
+            if me == 2:
+                time.sleep(0.3)  # the first one inserts and holds its transaction open
+            result = real(*args, **kwargs)  # type: ignore[arg-type]
+            if me == 1:
+                time.sleep(0.6)  # keep the first transaction open while the second inserts
+            return result
+
+        monkeypatch.setattr(privacy_service.repo, "user_set_status", racing)
+        codes: list[int] = []
+
+        def post(client: TestClient) -> None:
+            r = client.post(
+                "/api/v1/me/deletion", json={"confirm": "DELETE"}, headers=headers(csrf)
+            )
+            codes.append(r.status_code)
+
+        with ienv.client() as second:
+            second.cookies.set("__Host-session", cookie)
+            threads = [threading.Thread(target=post, args=(c,)) for c in (first, second)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=60)
+    assert sorted(codes) == [202, 409]
+    assert ienv.db.run("postgres", "SELECT count(*) FROM public.deletion_requests") == [(1,)]
+
+
+def test_export_contains_only_the_callers_rows(ienv: IdentityEnv) -> None:
+    """L-4: two users with data; each export holds only its own rows."""
+    with ienv.client() as a:
+        csrf_a = _signed_in(ienv, a, "isoa@example.test")
+        _seed_user_data(ienv, a, csrf_a)
+        _reauth(a, csrf_a)
+        body_a = json.loads(a.get("/api/v1/me/export", headers=SAME).content)
+    with ienv.client() as b:
+        csrf_b = _signed_in(ienv, b, "isob@example.test")
+        r = b.post("/api/v1/me/profile/skills", json={"name": "Rust"}, headers=headers(csrf_b))
+        assert r.status_code == 201, r.text
+        _reauth(b, csrf_b)
+        body_b = json.loads(b.get("/api/v1/me/export", headers=SAME).content)
+    assert body_a["account"]["email"] == "isoa@example.test"
+    assert body_b["account"]["email"] == "isob@example.test"
+    assert [s["name"] for s in body_a["profile"]["skills"]] == ["Python"]
+    assert [s["name"] for s in body_b["profile"]["skills"]] == ["Rust"]
+    assert body_b["job_states"] == []
+    assert body_b["job_reports"] == []
+    assert len(body_a["job_reports"]) == 1
+    assert "isoa@example.test" not in json.dumps(body_b)
+    assert len(body_b["policy_acceptances"]) == 2

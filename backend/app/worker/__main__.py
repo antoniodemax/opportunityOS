@@ -56,16 +56,15 @@ def email_sender(settings: Settings) -> EmailSender:
 
 def deletion_ledger_path(settings: Settings) -> Path | None:
     """P1-T21: the ledger lives outside the database. Local runs default to a file under the
-    system temp directory; staging/production must set DELETION_LEDGER_PATH (else None, and
-    ``delete_account`` retries without purging)."""
+    system temp directory; staging/production refuse to start without DELETION_LEDGER_PATH
+    (``load_settings("worker")``, review L-3)."""
     if settings.deletion_ledger_path:
         return Path(settings.deletion_ledger_path)
     if settings.is_local:
         import tempfile
 
         return Path(tempfile.gettempdir()) / "opportunity-os" / "deletion-ledger.jsonl"
-    log_event(logger, logging.WARNING, "worker.deletion_ledger_unconfigured")
-    return None
+    return None  # unreachable outside local envs: settings refused already
 
 
 def ingestion_task(

@@ -106,8 +106,8 @@ class Settings(BaseSettings):
     trusted_proxy_secret: SecretStr = SecretStr("")
 
     # P1-T21: append-only deletion ledger OUTSIDE the database (DATABASE_SCHEMA 6.3). Worker
-    # only. Empty: a local default in development/test; elsewhere delete_account never purges
-    # (retries with LEDGER_UNCONFIGURED) until it is set to storage not restored with the DB.
+    # only. Empty: a local default in development/test; staging/production refuse to start
+    # the worker without an absolute path (storage not restored with the database).
     deletion_ledger_path: str = ""
 
     # Runtime role connection (app_api for the API, app_worker for the worker). Optional until
@@ -335,6 +335,11 @@ def load_settings(role: Role = "api") -> Settings:
             and not (raw.smtp_username and raw.smtp_password.get_secret_value())
         ):
             problems.append("SMTP_USERNAME and SMTP_PASSWORD are required for the worker")
+        # T21 review L-3: no deployed worker without the deletion ledger outside the database.
+        if role == "worker" and not (
+            raw.deletion_ledger_path and raw.deletion_ledger_path.startswith("/")
+        ):
+            problems.append("DELETION_LEDGER_PATH must be an absolute path for the worker")
         # RG2 L3: browser-facing origins and emailed links are https outside local envs.
         if any(not o.startswith("https://") for o in raw.origins) or not raw.origins:
             problems.append("ALLOWED_ORIGINS must list https origins only")

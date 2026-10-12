@@ -30,6 +30,26 @@ from app.privacy.worker import DELETE_ACCOUNT
 from app.profile import service as profile_service
 from app.queue.service import enqueue
 
+# Review L-4: every class U/C table has an export decision; tests fail for a new table until
+# one is recorded here (tests/unit/privacy).
+EXPORT_COVERAGE: Final = {
+    "public.users": "export: account (email, created_at, email_verified_at, status)",
+    "public.profiles": "export: profile.service.export_user_data (preferences)",
+    "public.profile_skills": "export: profile.service.export_user_data",
+    "public.profile_experiences": "export: profile.service.export_user_data",
+    "public.profile_educations": "export: profile.service.export_user_data",
+    "public.profile_projects": "export: profile.service.export_user_data",
+    "public.profile_credentials": "export: profile.service.export_user_data",
+    "public.profile_links": "export: profile.service.export_user_data",
+    "public.job_user_states": "export: jobs.service.export_user_data (job_states)",
+    "public.job_reports": "export: jobs.service.export_user_data (job_reports)",
+    "public.policy_acceptances": "export: privacy.repo.acceptances",
+    "public.match_results": "excluded: derived cache, recomputable (FR-PRIV-1)",
+    "public.sessions": "excluded: security tokens (hashes), not user content",
+    "public.one_time_tokens": "excluded: security tokens (hashes), not user content",
+    "public.audit_principals": "excluded: pseudonymous audit mapping, no app-role access",
+}
+
 EXPORT: Final = userlimits.UserLimit("export", 3, 24 * 3600)  # R-EXPORT: 3 per user per day
 EXPORT_FORMAT: Final = "opportunity-os-export"
 EXPORT_VERSION: Final = 1

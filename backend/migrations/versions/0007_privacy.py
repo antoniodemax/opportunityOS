@@ -19,13 +19,18 @@ requested_at) on ``deletion_requests``; ``purge_owner`` SELECT/UPDATE), 2.4 (def
 - ``deletion_status_lookup(p_status_token_hash)`` (identity_owner, EXECUTE app_api): the status
   only, for tokens younger than 60 days.
 - ``delete_user(p_request)`` (purge_owner, EXECUTE app_worker): derives the user from the
-  request; hourly cap; single-use claim with the grace period, no live session and the 24-hour
+  request; hourly cap under an advisory transaction lock (review M-1); single-use claim
+  with the grace period, no live session, no running job of the user and the 24-hour
   deletion-status mail wait in ONE statement; explicit ordered deletes; cancels the user's
   queued jobs (secret nulled); audits ``privacy.user_deleted`` on the system chain; returns the
   principal hash for the ledger kept outside the database.
 - ``deletion_sla_status()`` (purge_owner, EXECUTE app_worker): counts only.
 
 No GUC is read by ``delete_user`` (D6). Downgrade drops the functions and the table.
+
+Amended in place after the T21 review (M-1 advisory lock + purging counted, M-2 job rows of the
+user removed, L-1 no running job of the user, L-2 ON CONFLICT DO NOTHING, L-3 completed_at
+returned): the revision was never released or applied outside scratch databases.
 """
 
 from __future__ import annotations
@@ -120,9 +125,17 @@ BEGIN
     RETURN;
   END IF;
   -- Lock order (2.6): inserting the request is exempt; then sessions, then users.
+  -- Review L-2: a concurrent second request waits on the open-request unique index and then
+  -- conflicts; DO NOTHING (no conflict target: identity_owner cannot read the arbiter column)
+  -- turns it into 'invalid' (409) instead of a unique violation (500).
   INSERT INTO public.deletion_requests (id, user_audit_principal, requested_at, status,
                                         status_token_hash)
-  VALUES (v_id, v_principal, v_now, 'queued', p_status_token_hash);
+  VALUES (v_id, v_principal, v_now, 'queued', p_status_token_hash)
+  ON CONFLICT DO NOTHING;
+  IF NOT FOUND THEN
+    RETURN QUERY SELECT 'invalid'::text, NULL::uuid, NULL::timestamptz;
+    RETURN;
+  END IF;
   UPDATE public.sessions s SET revoked_at = v_now
    WHERE s.user_id = v_uid AND s.revoked_at IS NULL;
   UPDATE public.users u SET status = 'deletion_requested', deletion_requested_at = v_now,
@@ -147,6 +160,8 @@ $$
 """
 
 _DELETE_USER_SIG = "public.delete_user(uuid)"
+# pg_advisory_xact_lock key serializing delete_user (review M-1); no other code uses it.
+PURGE_LOCK_KEY = 7_021_000_001
 
 
 def _delete_user_sql() -> str:
@@ -157,7 +172,7 @@ def _delete_user_sql() -> str:
     )
     return rf"""
 CREATE FUNCTION public.delete_user(p_request uuid)
-RETURNS TABLE (outcome text, principal_hash bytea)
+RETURNS TABLE (outcome text, principal_hash bytea, completed_at timestamptz)
 LANGUAGE plpgsql AS $$
 DECLARE
   v_principal uuid;
@@ -172,22 +187,27 @@ BEGIN
   SELECT d.user_audit_principal INTO v_principal
     FROM public.deletion_requests d WHERE d.id = p_request;
   IF v_principal IS NULL THEN
-    RETURN QUERY SELECT 'not_eligible'::text, NULL::bytea;
+    RETURN QUERY SELECT 'not_eligible'::text, NULL::bytea, NULL::timestamptz;
     RETURN;
   END IF;
   SELECT u.id INTO v_uid FROM public.users u WHERE u.audit_principal_id = v_principal;
   IF v_uid IS NULL THEN
-    RETURN QUERY SELECT 'not_eligible'::text, NULL::bytea;
+    RETURN QUERY SELECT 'not_eligible'::text, NULL::bytea, NULL::timestamptz;
     RETURN;
   END IF;
   -- 2. applications lock: Phase 3 (no table yet).
   SELECT s.deletion_grace_minutes, s.deletion_max_per_hour INTO v_grace, v_max
     FROM public.system_settings s WHERE s.id;
-  -- 3. Hourly cap: at most deletion_max_per_hour completions in any trailing hour.
+  -- 3. Hourly cap: at most deletion_max_per_hour completions in any trailing hour. Review M-1:
+  -- concurrent purges serialize on one transaction-level advisory lock (constant key) BEFORE
+  -- counting, so each sees the others' committed completions; purging rows count too.
+  PERFORM pg_catalog.pg_advisory_xact_lock({PURGE_LOCK_KEY});
+  v_now := pg_catalog.clock_timestamp();
   SELECT pg_catalog.count(*) INTO v_done FROM public.deletion_requests d
-   WHERE d.status = 'completed' AND d.completed_at > v_now - interval '1 hour';
+   WHERE d.status = 'purging'
+      OR (d.status = 'completed' AND d.completed_at > v_now - interval '1 hour');
   IF v_done >= v_max THEN
-    RETURN QUERY SELECT 'rate_limited'::text, NULL::bytea;
+    RETURN QUERY SELECT 'rate_limited'::text, NULL::bytea, NULL::timestamptz;
     RETURN;
   END IF;
   -- 4. Single-use claim with every precondition re-verified in ONE statement.
@@ -199,6 +219,9 @@ BEGIN
                     AND u.status = 'deletion_requested')
      AND NOT EXISTS (SELECT 1 FROM public.sessions s
                       WHERE s.user_id = v_uid AND s.revoked_at IS NULL)
+     -- review L-1: no job of the user may be mid-flight
+     AND NOT EXISTS (SELECT 1 FROM public.background_jobs j
+                      WHERE j.status = 'running' AND j.payload->>'user_id' = v_uid::text)
      AND (NOT EXISTS (SELECT 1 FROM public.background_jobs j
                        WHERE j.type = 'send_email' AND j.status IN ('queued', 'running')
                          AND j.payload->>'template' = 'deletion_status'
@@ -206,7 +229,7 @@ BEGIN
           OR d.requested_at <= v_now - interval '24 hours')
   RETURNING d.id INTO v_claimed;
   IF v_claimed IS NULL THEN
-    RETURN QUERY SELECT 'not_eligible'::text, NULL::bytea;
+    RETURN QUERY SELECT 'not_eligible'::text, NULL::bytea, NULL::timestamptz;
     RETURN;
   END IF;
   -- 5. Explicit ordered deletes (registry U/C tables), then the user.
@@ -215,13 +238,18 @@ BEGIN
   UPDATE public.background_jobs j
      SET status = 'cancelled', sealed_secret = NULL, finished_at = v_now
    WHERE j.status = 'queued' AND j.payload->>'user_id' = v_uid::text;
+  -- Review M-2: no job row may keep the user id (or the request id next to it) after the
+  -- purge; the user's terminal and just-cancelled rows are removed (no running row exists,
+  -- step 4). The worker guard allowlists purge_owner.
+  DELETE FROM public.background_jobs j
+   WHERE j.status IN ('succeeded', 'dead', 'cancelled') AND j.payload->>'user_id' = v_uid::text;
   -- 6. Complete, audit on the system chain (last lock), return the ledger hash.
   UPDATE public.deletion_requests d SET status = 'completed', completed_at = v_now
    WHERE d.id = p_request;
   PERFORM public.audit_append_purge('privacy.user_deleted', 'success', 'deletion_request',
     p_request, NULL, pg_catalog.jsonb_build_object('deletion_request_id', p_request::text));
   RETURN QUERY SELECT 'completed'::text,
-    pg_catalog.sha256(pg_catalog.convert_to(v_principal::text, 'UTF8'));
+    pg_catalog.sha256(pg_catalog.convert_to(v_principal::text, 'UTF8')), v_now;
 END
 $$
 """  # noqa: S608 - reviewed constants only

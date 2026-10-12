@@ -9,6 +9,11 @@ ledger after any restore so deleted users are deleted again (replay through the 
 The entry is written BEFORE the purge transaction commits: a crash between the two leaves an
 entry for a user who asked to be deleted (replay deletes them again, which is the intent),
 never a completed purge without an entry.
+
+Replay rule (owner CLI, T22A): replay only entries whose request is ``completed``; a request the
+owner CANCELLED (CLI) never produced an entry, and replay must skip any request id that is
+``cancelled`` in the restored database. The file and, when it is created, its directory entry
+are fsynced so an acknowledged append survives a crash (review L-3).
 """
 
 from __future__ import annotations
@@ -40,11 +45,18 @@ class FileLedger:
         )
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
+            created = not self._path.exists()
             fd = os.open(self._path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             try:
                 os.write(fd, (line + "\n").encode("ascii"))
                 os.fsync(fd)
             finally:
                 os.close(fd)
+            if created:  # make the new directory entry durable too
+                dir_fd = os.open(self._path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
         except OSError:
             raise LedgerError("deletion ledger unavailable") from None

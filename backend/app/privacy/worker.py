@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -32,7 +31,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("app.worker")
 
 DELETE_ACCOUNT = "delete_account"
-_DELETE = text("SELECT outcome, principal_hash FROM public.delete_user(:r)")
+_DELETE = text("SELECT outcome, principal_hash, completed_at FROM public.delete_user(:r)")
 _SLA = text("SELECT queued_overdue, purging_stuck, failed FROM public.deletion_sla_status()")
 
 
@@ -48,15 +47,15 @@ class DeleteAccountHandler:
         if self._ledger is None:
             raise JobError("no ledger", code="LEDGER_UNCONFIGURED")
         row = ctx.session.execute(_DELETE, {"r": request_id}).one()
-        outcome, digest = str(row[0]), row[1]
+        outcome, digest, completed_at = str(row[0]), row[1], row[2]
         if outcome == "not_eligible":
             raise JobError("not eligible", code="NOT_ELIGIBLE")
         if outcome == "rate_limited":
             raise JobError("rate limited", code="RATE_LIMITED")
-        if outcome != "completed" or digest is None:
+        if outcome != "completed" or digest is None or completed_at is None:
             raise JobError("unexpected outcome", code="UNEXPECTED_OUTCOME")
         try:
-            self._ledger.append(bytes(digest), datetime.now(UTC))
+            self._ledger.append(bytes(digest), completed_at)  # the DB completion time (L-3)
         except LedgerError:
             raise JobError("ledger", code="LEDGER_UNAVAILABLE") from None  # rolls the purge back
         log_event(logger, logging.INFO, "deletion.completed", job_type=DELETE_ACCOUNT)

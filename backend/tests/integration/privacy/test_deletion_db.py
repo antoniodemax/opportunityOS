@@ -11,8 +11,9 @@ import importlib
 import json
 import logging
 import secrets
+import threading
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from app.platform.registry import USER_OWNED
@@ -150,12 +151,13 @@ def test_delete_user_is_single_use_and_removes_every_user_row(db: Db) -> None:
         left = db.run("postgres", f"SELECT count(*) FROM {name} WHERE {column} = :u", u=uid)
         assert left == [(0,)], name
     assert _user_exists(db, other)
-    # the user's other queued mail is cancelled with its ciphertext nulled
-    assert db.run(
-        "postgres",
-        "SELECT status, sealed_secret IS NULL FROM public.background_jobs WHERE id = :j",
-        j=queued_other_mail,
-    ) == [("cancelled", True)]
+    # the user's other queued mail is cancelled and its row removed with the user (review M-2)
+    assert (
+        db.run(
+            "postgres", "SELECT 1 FROM public.background_jobs WHERE id = :j", j=queued_other_mail
+        )
+        == []
+    )
     # audited on the system chain, details carry ids only
     events = db.run(
         "postgres",
@@ -205,15 +207,11 @@ def test_pending_deletion_mail_blocks_the_purge_until_terminal_or_24_hours(db: D
         j=mail,
     )
     assert _delete(db, rid)[0] == "completed"
-    # a mail still queued after 24 hours no longer blocks; it is cancelled with the purge
+    # a mail still queued after 24 hours no longer blocks; it is removed with the purge
     uid2, _, rid2 = _request(db, ago=timedelta(hours=25))
     stuck = _mail(db, uid2, rid2)
     assert _delete(db, rid2)[0] == "completed"
-    assert db.run(
-        "postgres",
-        "SELECT status, sealed_secret IS NULL FROM public.background_jobs WHERE id = :j",
-        j=stuck,
-    ) == [("cancelled", True)]
+    assert db.run("postgres", "SELECT 1 FROM public.background_jobs WHERE id = :j", j=stuck) == []
 
 
 @pytest.mark.sec("SEC-DB-21")
@@ -272,6 +270,11 @@ def test_delete_account_job_has_30_attempts_and_retries_hourly_until_the_cap(
     entry = json.loads(lines[0])
     assert set(entry) == {"audit_principal_hash", "completed_at"}
     assert str(uid) not in lines[0]
+    # review L-3: completed_at is the database's completion time, not the worker clock
+    db_completed = db.run(
+        "postgres", "SELECT completed_at FROM public.deletion_requests WHERE id = :r", r=rid
+    )[0][0]
+    assert datetime.fromisoformat(entry["completed_at"]) == db_completed
 
 
 @pytest.mark.sec("SEC-DB-23")
@@ -294,3 +297,111 @@ def test_sla_monitor_counts_and_worker_warns(db: Db, caplog: pytest.LogCaptureFi
         ("QUEUED_OVERDUE", 1),
         ("FAILED", 1),
     }
+
+
+# --- T21 review fixes (M-1, M-2, L-1) ---------------------------------------------------------
+
+
+@pytest.mark.sec("SEC-DB-13")
+def test_concurrent_purges_never_exceed_the_hourly_cap(db: Db) -> None:
+    """M-1: five purges racing on five connections complete exactly ``deletion_max_per_hour``."""
+    db.admin("UPDATE public.system_settings SET deletion_max_per_hour = 1")
+    requests = [_request(db)[2] for _ in range(5)]
+    barrier = threading.Barrier(len(requests))
+    outcomes: list[str] = []
+    errors: list[BaseException] = []
+
+    def purge(rid: uuid.UUID) -> None:
+        try:
+            with db.conn("app_worker") as conn, conn.begin():
+                barrier.wait(timeout=30)
+                row = conn.execute(
+                    text("SELECT outcome FROM public.delete_user(:r)"), {"r": rid}
+                ).one()
+                outcomes.append(str(row[0]))
+        except BaseException as exc:  # surfaced below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=purge, args=(r,)) for r in requests]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert errors == []
+    assert sorted(outcomes) == [
+        "completed",
+        "rate_limited",
+        "rate_limited",
+        "rate_limited",
+        "rate_limited",
+    ]
+    completed = db.run(
+        "postgres", "SELECT count(*) FROM public.deletion_requests WHERE status = 'completed'"
+    )
+    assert completed == [(1,)]
+
+
+@pytest.mark.sec("SEC-DB-13")
+def test_a_running_job_of_the_user_blocks_the_claim(db: Db) -> None:
+    """L-1: a job of the user that is mid-flight must finish (or expire) before the purge."""
+    uid, _, rid = _request(db)
+    job = _mail(db, uid, rid, template="reset_password")
+    db.run(
+        "app_migrator",
+        "UPDATE public.background_jobs SET status = 'running', attempts = 1, locked_by = 'w', "
+        "locked_until = now() + interval '5 minutes' WHERE id = :j",
+        j=job,
+    )
+    assert _delete(db, rid) == ("not_eligible", None)
+    assert _status(db, rid) == "queued"
+    assert _user_exists(db, uid)
+
+
+def _text_hits(db: Db, needles: dict[str, str]) -> list[str]:
+    """Every text/jsonb/varchar column of every public table, searched for the needles."""
+    cols = db.run(
+        "postgres",
+        "SELECT c.table_name, c.column_name FROM information_schema.columns c "
+        "JOIN information_schema.tables t ON t.table_schema = c.table_schema "
+        "AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE' "
+        "WHERE c.table_schema = 'public' AND c.data_type IN "
+        "('text', 'jsonb', 'json', 'character varying', 'ARRAY', 'USER-DEFINED')",
+    )
+    hits: list[str] = []
+    for table, column in cols:
+        for label, needle in needles.items():
+            found = db.run(
+                "postgres",
+                f'SELECT count(*) FROM public."{table}" WHERE "{column}"::text LIKE :n',
+                n=f"%{needle}%",
+            )
+            if found[0][0]:
+                hits.append(f"{label}:{table}.{column}")
+    return hits
+
+
+@pytest.mark.sec("SEC-DB-13")
+def test_no_text_or_json_column_keeps_the_user_id_or_principal_after_the_purge(db: Db) -> None:
+    """M-2: job payloads (terminal, cancelled) must not keep ``user_id`` after the purge."""
+    uid, principal, rid = _request(db)
+    delivered = _mail(db, uid, rid)
+    db.run(
+        "app_migrator",
+        "UPDATE public.background_jobs SET status = 'succeeded', finished_at = now(), "
+        "sealed_secret = NULL WHERE id = :j",
+        j=delivered,
+    )
+    _mail(db, uid, rid, template="reset_password")  # still queued: cancelled by the purge
+    dead = _mail(db, uid, rid, template="verify_email")
+    db.run(
+        "app_migrator",
+        "UPDATE public.background_jobs SET status = 'dead', finished_at = now(), "
+        "sealed_secret = NULL WHERE id = :j",
+        j=dead,
+    )
+    assert _delete(db, rid)[0] == "completed"
+    hits = _text_hits(db, {"uid": str(uid), "principal": str(principal)})
+    # By design (DATA_INVENTORY audit_events): audit rows keep their chain scope 'u:<principal>';
+    # the principal -> user mapping (audit_principals) is gone, so they are unlinkable.
+    allowed = {"principal:audit_events.scope", "principal:audit_chain_heads.scope"}
+    assert set(hits) - allowed == set()

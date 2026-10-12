@@ -82,6 +82,7 @@ def _worker_env(name: str) -> dict[str, str]:
         "ALLOWED_ORIGINS": "https://app.opportunity.internal",
         "PUBLIC_APP_URL": "https://app.opportunity.internal",
         "EMAIL_SEAL_PRIVATE_KEY": generate_keypair()[1],
+        "DELETION_LEDGER_PATH": "/var/lib/opportunity-os/ledger/deletion-ledger.jsonl",
     }
 
 
@@ -99,6 +100,21 @@ def test_worker_refuses_any_gate_key(
 ) -> None:
     set_env(**_worker_env(deployed_env_name), **{var: "1:" + "ab" * 32})
     with pytest.raises(SettingsError, match=var.upper()):
+        load_settings("worker")
+
+
+@pytest.mark.parametrize("value", [None, "", "relative/ledger.jsonl"])
+def test_worker_requires_an_absolute_deletion_ledger_path(
+    set_env: Callable[..., None], deployed_env_name: str, value: str | None
+) -> None:
+    """T21 review L-3: no deployed worker without the ledger kept outside the database."""
+    env = _worker_env(deployed_env_name)
+    if value is None:
+        del env["DELETION_LEDGER_PATH"]
+    else:
+        env["DELETION_LEDGER_PATH"] = value
+    set_env(**env)
+    with pytest.raises(SettingsError, match="DELETION_LEDGER_PATH"):
         load_settings("worker")
 
 
