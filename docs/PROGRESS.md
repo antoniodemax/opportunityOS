@@ -11,14 +11,44 @@
 - Medium findings from review 6 (M-1 recipient lookup definer, M-2 session_touch ordering, M-3 worker queue tampering residual, M-4 RK-7/RK-17 owner surfacing, plus lows) are being fixed in docs; MUST land before P1-T09/T10.
 - Owner spot-check of ADRs 0002-0006/0008 and owner decisions remain OPEN (see DECISIONS.md); silence is not acceptance.
 
-## Phase 1 tasks
+## Phase 1 tasks (status 2026-10-12)
 | Task | Status | Evidence |
 |---|---|---|
-| P1-T01 backend skeleton | DONE (reviewed RG1: accept after fixes, re-verified) | `cd backend && uv run ruff check . && uv run mypy app && uv run pytest -q --cov=app --cov-fail-under=80` -> 208 passed, 98.64% coverage (run by orchestrator 2026-10-11); staging start without secrets rc=1; unset APP_ENV rc=1. Doc follow-ups applied (APP_ENV naming, LIMITER_PEPPER, D-015, METHOD_NOT_ALLOWED, EP-META-01 body, OpenAPI local-only). |
-| P1-T03A frontend scripts | DONE (verified by orchestrator) | lint/typecheck/test/build/size exit 0; size 68.54 kB gzip / 200 kB; test:e2e exits 1 NOT RUN (placeholder, D-002). Not yet independently reviewed (low risk; include in RG review of T04). |
-| P1-T02 Compose + Postgres | IMPLEMENTED; review accept-with-fixes, F1-F10 applied and re-verified; fix re-review pending | see "T02 evidence" below; `up -d --wait` works (fallback not needed) |
-| P1-T13 frontend foundation | DONE except BLOCKED items (openapi-typescript generated types, Vitest/Testing Library component tests; D-002). Independent review: accept with fixes; M1, M2, L1-L9 and nits applied (commit 5b136c1 + review-fix working tree) | see "T13 evidence" below; lint/typecheck rc 0, 82 node:test tests pass, build rc 0, size 76.76 kB gzip / 200 kB, npm audit 0 vulnerabilities |
-| P1-T03 Alembic, role bootstrap, migration harness | IMPLEMENTED, NOT yet independently reviewed (RG review + security review pending); not committed | see "T03 evidence" below; 454 passed / 1 NOT RUN (M-prev) with Postgres, 98.45% coverage |
+| T00 Phase 0 closure | DONE (gate PASS after 6 review rounds) | 25ea5fc..c4b6e78 |
+| T01 backend skeleton | DONE, reviewed | 25ea5fc |
+| T02 Compose + Postgres 17.11 | DONE, reviewed | d34c827 |
+| T03 Alembic, roles, db module | DONE, RG1 PASS | b3667c2, 027f6f0 |
+| T03A frontend scripts | DONE | 25ea5fc |
+| T04 CI v1 | DONE locally; GitHub-hosted run NOT RUN (push not authorized, B-02) | 717d1cc |
+| T05 RG1 gate | PASS | 027f6f0 |
+| T06 RLS spike (local) | DONE; managed pooler B-05 NOT RUN | c308b82 |
+| T07 audit, queue, worker | DONE | 8f7c94d, d17552f |
+| T08 tenancy framework | DONE | 8097124 |
+| T09/T10 identity, sessions, CSRF, limits | DONE; RG2 pass-with-fixes, fixes applied (M1-M7, L1-L7) | 2510018, 3ff9235 |
+| T11 RG2 gate | fixes applied and spot-checked in combined review; formal RG2 re-verify NOT RUN | 3ff9235 |
+| T12 profile API | DONE, combined review PASS | 3ff9235, 8c9c302 |
+| T13 frontend foundation | DONE except BLOCKED items (D-002) | 5b136c1..ad1eb04 |
+| T14 auth/profile screens | DONE; registration UI verified live | ed1b29a, final commit |
+| T15/T16 source framework + Jobicy adapter | DONE (synthetic fixtures; live disabled, D-001) | d74128e, c5c56aa |
+| T17 ingestion | DONE, combined review PASS | 3ff9235, 8c9c302, ad0c34a |
+| T18 RG3 gate | PASS (sources/matching review + re-verify in combined review) | c5c56aa, 54202ec, 8c9c302 |
+| T19 jobs API | DONE, combined review PASS | 3ff9235, 8c9c302 |
+| T20 matching + wiring | DONE, reviewed | 9a9be77, 54202ec, 3ff9235 |
+| T21 privacy export/delete | NOT DONE (service hooks exist in profile; endpoints/deletion flow not built) | |
+| T22/T22A admin API + CLI ops | NOT DONE (admin routes disabled by design until TOTP) | |
+| T23 RG4 gate | PARTIAL: combined review covered T12/T17/T19/T20; T21/T22 not built | |
+| T24 jobs screens | DONE; verified live against backend | ed1b29a, db4613f |
+| T25 privacy/admin screens | NOT DONE | |
+| T26 security hardening tests (headers/CSP parity) | NOT DONE | |
+| T27 Playwright E2E | BLOCKED (D-002); live smoke done manually via curl + headless Chrome | db4613f |
+| T28 performance baseline | NOT DONE | |
+| T29 staging config | NOT DONE (staging also blocked on B-01/B-02) | |
+| T30 docs/runbooks | PARTIAL (PROGRESS, MATCHING, README updates) | |
+| T31 RG5 / T32 Phase 1 exit | NOT DONE; Phase 1 NOT exited | |
+
+Latest verification (orchestrator, 2026-10-12): backend `pytest -q` with DB: 1568 passed, 1 NOT RUN (no previous release); ruff, format, mypy (90 files), lint-imports (3 kept) clean. Frontend: eslint, typecheck, 158 tests, build, size 101.73 kB/200 kB pass.
+
+Known follow-ups: migration 0003 was edited in place after first apply (move to a new revision before any deployment, L7); fit_desc recomputes up to 500 matches per request (T28); no R-READ limit on GETs; no per-IP limit on public policy reads while IP limits are off; jobs routes lack typed response models/OpenAPI export.
 
 ## Verified environment
 Linux, Claude Code 2.1.294, Node 22.22.2, npm 10.9.7, Python 3.12.3, uv 0.12.3, Docker 29.1.3 + Compose 2.40.3, gh authenticated. Repo `antoniodemax/opportunityOS` is PUBLIC: any push publishes all docs (push requires owner authorization B-02).
