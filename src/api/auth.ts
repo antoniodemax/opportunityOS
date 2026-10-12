@@ -119,11 +119,12 @@ export interface PolicyDoc {
   readonly version: string
   readonly effectiveAt: string
   /**
-   * App-relative path or https URL of the rendered document; null when the server gives none.
-   * The backend does not send one today (backend/app/identity/schemas.py PolicyOut), although
-   * API_SPEC EP-PRIV-01 lists "URLs of the rendered pages"; the UI must not invent one.
+   * App-relative path (today `/policies/<kind>/<version>`, the SPA policy page) or https URL of
+   * the rendered document; null when the server gives none. The UI never invents one.
    */
   readonly url: string | null
+  /** Lowercase hex SHA-256 of the exact document bytes; null when the server gives none. */
+  readonly contentHash: string | null
 }
 
 export interface CurrentPolicies {
@@ -134,12 +135,21 @@ export interface CurrentPolicies {
 const VERSION = /^[0-9A-Za-z.-]{1,32}$/
 const POLICY_KINDS = ['terms', 'privacy'] as const
 
+const SHA256_HEX = /^[0-9a-f]{64}$/
+/** Upper bound for a policy document's text (the backend caps the file at 200,000 bytes). */
+export const MAX_POLICY_TEXT = 200_000
+
 function decodePolicyDoc(doc: Json, path: string): PolicyDoc {
   const url = doc.url === null || doc.url === undefined ? null : str(doc.url, `${path}.url`, { max: 2048 })
+  const contentHash =
+    doc.content_hash === null || doc.content_hash === undefined
+      ? null
+      : str(doc.content_hash, `${path}.content_hash`, { pattern: SHA256_HEX })
   return {
     version: str(doc.version, `${path}.version`, { pattern: VERSION }),
     effectiveAt: timestamp(doc.effective_at, `${path}.effective_at`),
     url,
+    contentHash,
   }
 }
 
@@ -167,6 +177,48 @@ export function decodeCurrentPolicies(value: unknown): CurrentPolicies {
 
 export function getCurrentPolicies(client: ApiClient, signal?: AbortSignal): Promise<CurrentPolicies> {
   return client.get('/policies/current', decodeCurrentPolicies, signal)
+}
+
+/** EP-PRIV-08 GET /policies/{kind}/{version}: the document text. Rendered as text, never HTML. */
+export interface PolicyText {
+  readonly kind: PolicyKind
+  readonly version: string
+  readonly effectiveAt: string
+  readonly isCurrent: boolean
+  readonly contentHash: string
+  /** Server flag: the text carries the B-09 "DRAFT, not legal advice" marker. */
+  readonly draft: boolean
+  readonly text: string
+}
+
+export function decodePolicyText(value: unknown): PolicyText {
+  const body = record(value, 'policy')
+  const text = body.text
+  if (typeof text !== 'string' || text.length > MAX_POLICY_TEXT) {
+    throw new DecodeError('policy.text', 'missing or too long')
+  }
+  return {
+    kind: oneOf(body.kind, POLICY_KINDS, 'policy.kind'),
+    version: str(body.version, 'policy.version', { pattern: VERSION }),
+    effectiveAt: timestamp(body.effective_at, 'policy.effective_at'),
+    isCurrent: bool(body.is_current, 'policy.is_current'),
+    contentHash: str(body.content_hash, 'policy.content_hash', { pattern: SHA256_HEX }),
+    draft: bool(body.draft, 'policy.draft'),
+    text,
+  }
+}
+
+export function getPolicyText(
+  client: ApiClient,
+  kind: PolicyKind,
+  version: string,
+  signal?: AbortSignal,
+): Promise<PolicyText> {
+  // Path segment: starts alphanumeric and has no '..', so it can never walk the API path.
+  if (!/^[0-9A-Za-z][0-9A-Za-z.-]{0,31}$/.test(version) || version.includes('..')) {
+    return Promise.reject(new DecodeError('policy.version', 'invalid'))
+  }
+  return client.get(`/policies/${kind}/${version}`, decodePolicyText, signal)
 }
 
 /** EP-PRIV-02: answers 204 (identity/api.py accept_policies). */

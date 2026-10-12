@@ -19,10 +19,13 @@ Limiter decisions (RG2, API_SPEC 1.7):
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from fastapi import Request
 
@@ -39,6 +42,7 @@ from app.platform.errors import (
     AppError,
     BadRequest,
     ErrorDetail,
+    NotFound,
     RateLimited,
     ServiceUnavailable,
     ValidationFailed,
@@ -437,3 +441,46 @@ def accept_policies(
 def current_policies(rt: IdentityRuntime) -> dict[str, repo.PolicyDoc]:
     with transaction(rt.factory) as session:
         return repo.current_policies(session)
+
+
+POLICY_DIR = Path(__file__).resolve().parents[2] / "data" / "policies"
+POLICY_KINDS = frozenset({"terms", "privacy"})
+POLICY_VERSION_RE = re.compile(r"^[0-9A-Za-z.-]{1,32}$")
+DRAFT_MARKER = "DRAFT, not legal advice"
+MAX_POLICY_BYTES = 200_000
+
+
+def policy_page_url(kind: str, version: str) -> str:
+    """The SPA route that renders the document (API_SPEC EP-PRIV-01 "URLs of the rendered
+    pages"). App-relative, so the SPA opens it in-app; the text comes from EP-PRIV-08."""
+    return f"/policies/{kind}/{version}"
+
+
+@dataclass(frozen=True)
+class PolicyText:
+    doc: repo.PolicyDoc
+    text: str
+    draft: bool
+
+
+def policy_text(rt: IdentityRuntime, kind: str, version: str) -> PolicyText:
+    """The exact bytes whose SHA-256 the database row records (seeded from ``data/policies``
+    by migration 0003). Unknown kind/version, a missing file or a hash mismatch is 404: the
+    API never serves text other than the version a user accepts."""
+    if kind not in POLICY_KINDS or POLICY_VERSION_RE.fullmatch(version) is None:
+        raise NotFound()
+    with transaction(rt.factory) as session:
+        doc = repo.policy_document(session, kind, version)
+    if doc is None:
+        raise NotFound()
+    path = POLICY_DIR / f"{kind}-v{version}.md"
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        log_event(logger, logging.ERROR, "policy.text_missing", error_code=kind)
+        raise NotFound() from None
+    if len(raw) > MAX_POLICY_BYTES or hashlib.sha256(raw).digest() != doc.content_sha256:
+        log_event(logger, logging.ERROR, "policy.text_hash_mismatch", error_code=kind)
+        raise NotFound()
+    text = raw.decode("utf-8")
+    return PolicyText(doc, text, DRAFT_MARKER in text)

@@ -104,6 +104,36 @@ def _registration_mode(app: FastAPI) -> str:
     return str(mode) if mode in ("closed", "invite_only", "open") else "closed"
 
 
+def _catalog_features(app: FastAPI) -> tuple[list[str], dict[str, str] | None]:
+    """EP-META-01 ``sources`` (enabled register keys) and ``policy_versions`` (current
+    terms/privacy). Constant shape: unknown (no database / unreadable) is ``[]`` and ``None``."""
+    rt = getattr(app.state, "identity", None)
+    if rt is None:
+        return [], None
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.platform.db import transaction
+
+    try:
+        with transaction(rt.factory) as session:
+            keys = [
+                str(k)
+                for k in session.execute(
+                    text("SELECT key FROM public.sources WHERE enabled ORDER BY key")
+                ).scalars()
+            ]
+            rows = session.execute(
+                text("SELECT kind, version FROM public.policy_documents WHERE is_current")
+            ).all()
+    except SQLAlchemyError:
+        return [], None
+    versions = {str(kind): str(version) for kind, version in rows}
+    if set(versions) != {"terms", "privacy"}:
+        return keys, None
+    return keys, versions
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging()  # structured handler first, so settings warnings are formatted
     settings = settings or load_settings()
@@ -182,6 +212,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "admin_api": settings.admin_api_enabled,
             "ai": False,  # no Phase 1 feature uses an AI key
         }
+        features["sources"], features["policy_versions"] = _catalog_features(app)
         if settings.app_env != "production":
             # Per-IP limits apply only when the edge's X-Edge-Auth header can be verified
             # (TRUSTED_PROXY_SECRET, API_SPEC 1.7). Not advertised in production.

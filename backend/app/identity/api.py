@@ -148,9 +148,30 @@ def policies_current(rt: IdentityRuntime = _RT) -> schemas.PoliciesOut:
     docs = service.current_policies(rt)
     return schemas.PoliciesOut(
         policies=[
-            schemas.PolicyOut(kind=d.kind, version=d.version, effective_at=d.effective_at)
+            schemas.PolicyOut(
+                kind=d.kind,
+                version=d.version,
+                effective_at=d.effective_at,
+                content_hash=d.content_sha256.hex(),
+                url=service.policy_page_url(d.kind, d.version),
+            )
             for d in docs.values()
         ]
+    )
+
+
+@router.get("/policies/{kind}/{version}", dependencies=[policy(Policy.PUBLIC)])
+def policy_document(kind: str, version: str, rt: IdentityRuntime = _RT) -> schemas.PolicyTextOut:
+    """EP-PRIV-08: the document text for the SPA policy pages (FR-PRIV-3)."""
+    doc = service.policy_text(rt, kind, version)
+    return schemas.PolicyTextOut(
+        kind=doc.doc.kind,
+        version=doc.doc.version,
+        effective_at=doc.doc.effective_at,
+        is_current=doc.doc.is_current,
+        content_hash=doc.doc.content_sha256.hex(),
+        draft=doc.draft,
+        text=doc.text,
     )
 
 

@@ -5,6 +5,7 @@ import { documentTitle, matchRoute, type RouteId } from './app/routes.ts'
 import { AdminPage } from './features/admin/AdminPage.tsx'
 import { CheckEmailPage } from './features/auth/CheckEmailPage.tsx'
 import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage.tsx'
+import { PolicyPage } from './features/auth/PolicyPage.tsx'
 import { RegisterPage } from './features/auth/RegisterPage.tsx'
 import { ResetPasswordPage } from './features/auth/ResetPasswordPage.tsx'
 import { SessionProvider } from './features/auth/SessionProvider.tsx'
@@ -32,6 +33,7 @@ const PAGES: Record<RouteId, () => ReactNode> = {
   'forgot-password': () => <ForgotPasswordPage />,
   'reset-password': () => <ResetPasswordPage />,
   'job-detail': () => <JobDetailPage />,
+  policy: () => <PolicyPage />,
   // Dev-only reference page: in production builds DEV is the constant false, so this branch
   // and the specimen page are removed from the bundle.
   system: import.meta.env.DEV ? () => <InterfaceStatesPage /> : () => <NotFoundPage />,

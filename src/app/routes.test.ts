@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { documentTitle, isInternalPath, matchRoute, normalizePath, ROUTES, toInternalPath } from './routes.ts'
+import { documentTitle, isInternalPath, matchRoute, normalizePath, policyFromPath, ROUTES, toInternalPath } from './routes.ts'
 
 test('routes match exact paths, tolerating a trailing slash and duplicate slashes', () => {
   assert.equal(matchRoute('/').id, 'briefing')
@@ -65,5 +65,15 @@ test('dot-segment collapse to a protocol-relative URL is refused (re-review M2)'
   for (const v of ['/..//evil.com', '/.//evil.com', '/a/..//evil.com', '/x/%2e%2e//evil.com', '/%2e//evil.com', '/.%2e//evil.com/path?q#h']) {
     assert.equal(toInternalPath(v), null, v)
     assert.equal(isInternalPath(v), false, v)
+  }
+})
+
+test('policy document pages: /policies/<terms|privacy>/<version> only', () => {
+  assert.equal(matchRoute('/policies/terms/1').id, 'policy')
+  assert.equal(matchRoute('/policies/privacy/2.0-a').id, 'policy')
+  assert.deepEqual(policyFromPath('/policies/privacy/1/'), { kind: 'privacy', version: '1' })
+  for (const bad of ['/policies/cookies/1', '/policies/terms', '/policies/terms/1/2', '/policies/terms/a b', '/policies/terms/%2e%2e', '/policies/terms/..', '/policies/terms/.']) {
+    assert.equal(matchRoute(bad).id, 'not-found', bad)
+    assert.equal(policyFromPath(bad), null, bad)
   }
 })

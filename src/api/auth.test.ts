@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { decodeCurrentPolicies, decodeLoginResponse, decodeSession, login, register, verifyEmail } from './auth.ts'
+import { decodeCurrentPolicies, decodeLoginResponse, decodePolicyText, decodeSession, login, register, verifyEmail } from './auth.ts'
 import { createApiClient } from './client.ts'
 
 const CSRF = 'csrf_token_value_0123456789'
@@ -88,8 +88,8 @@ const POLICIES_BODY = {
 
 test('current policies decoder follows the backend list shape (EP-PRIV-01)', () => {
   assert.deepEqual(decodeCurrentPolicies(POLICIES_BODY), {
-    terms: { version: '1', effectiveAt: '2026-10-01T00:00:00+00:00', url: null },
-    privacy: { version: '1', effectiveAt: '2026-10-01T00:00:00+00:00', url: null },
+    terms: { version: '1', effectiveAt: '2026-10-01T00:00:00+00:00', url: null, contentHash: null },
+    privacy: { version: '1', effectiveAt: '2026-10-01T00:00:00+00:00', url: null, contentHash: null },
   })
   const withUrl = decodeCurrentPolicies({
     policies: [
@@ -99,6 +99,52 @@ test('current policies decoder follows the backend list shape (EP-PRIV-01)', () 
     ],
   })
   assert.equal(withUrl.terms.url, '/legal/terms-v2')
+})
+
+const HASH = 'a'.repeat(64)
+
+test('current policies decoder reads content_hash and the SPA url (EP-PRIV-01 as served)', () => {
+  const body = {
+    policies: [
+      { kind: 'privacy', version: '1', effective_at: '2026-10-12T00:00:00Z', content_hash: HASH, url: '/policies/privacy/1' },
+      { kind: 'terms', version: '1', effective_at: '2026-10-12T00:00:00Z', content_hash: 'b'.repeat(64), url: '/policies/terms/1' },
+    ],
+  }
+  const p = decodeCurrentPolicies(body)
+  assert.deepEqual(p.privacy, { version: '1', effectiveAt: '2026-10-12T00:00:00Z', url: '/policies/privacy/1', contentHash: HASH })
+  assert.equal(p.terms.url, '/policies/terms/1')
+  const badHash = structuredClone(body)
+  badHash.policies[0]!.content_hash = 'XYZ'
+  assert.throws(() => decodeCurrentPolicies(badHash))
+})
+
+// Verbatim shape of backend/app/identity/api.py policy_document (PolicyTextOut).
+const POLICY_TEXT = {
+  kind: 'terms',
+  version: '1',
+  effective_at: '2026-10-12T00:00:00Z',
+  is_current: true,
+  content_hash: HASH,
+  draft: true,
+  text: '# Opportunity OS Terms of Use (version 1)\n\nDRAFT, not legal advice, final text blocked B-09.\n<script>x</script>',
+}
+
+test('policy text decoder keeps the text verbatim as a string and reads the draft flag (EP-PRIV-08)', () => {
+  const t = decodePolicyText(POLICY_TEXT)
+  assert.equal(t.kind, 'terms')
+  assert.equal(t.draft, true)
+  assert.equal(t.isCurrent, true)
+  assert.equal(t.contentHash, HASH)
+  assert.equal(t.text, POLICY_TEXT.text)
+  for (const bad of [
+    { ...POLICY_TEXT, kind: 'cookies' },
+    { ...POLICY_TEXT, text: 7 },
+    { ...POLICY_TEXT, draft: 'yes' },
+    { ...POLICY_TEXT, content_hash: 'short' },
+    { ...POLICY_TEXT, text: 'x'.repeat(200_001) },
+  ]) {
+    assert.throws(() => decodePolicyText(bad), JSON.stringify(Object.keys(bad)))
+  }
 })
 
 test('current policies decoder rejects missing, duplicate or malformed documents', () => {

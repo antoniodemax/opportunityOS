@@ -132,19 +132,20 @@ Behavior notes
 ### 3.1 Meta endpoint
 | ID | Method and path | Policy | Rate | Response | FR |
 |---|---|---|---|---|---|
-| EP-META-01 | GET `/meta/features` | public | R-READ (IP) | `200 {registration_mode: "closed"|"invite_only"|"open", email: bool (true only when EMAIL_ADAPTER=smtp with SMTP_HOST and SMTP_FROM), admin_api: bool, ip_limits: bool (key omitted in production), ai: bool, sources: ["jobicy"], policy_versions: {terms, privacy}}` (`sources` and `policy_versions` are added by their owning tasks, P1-T16 and P1-T21; P1-T01 ships the other keys); constant shape, no per-user data, `Cache-Control: no-store`. The SPA uses it to show or hide the registration form and invite field and the admin area; it is a UX hint, never an authorization decision | FR-AUTH-1, FR-UX-1 |
+| EP-META-01 | GET `/meta/features` | public | R-READ (IP) | `200 {registration_mode: "closed"|"invite_only"|"open", email: bool (true only when EMAIL_ADAPTER=smtp with SMTP_HOST and SMTP_FROM), admin_api: bool, ip_limits: bool (key omitted in production), ai: bool, sources: ["jobicy"], policy_versions: {terms, privacy}}` (`sources` = keys of register-enabled sources, `policy_versions` = current versions; with no readable database they are `[]` and `null`, so the shape stays constant); constant shape, no per-user data, `Cache-Control: no-store`. The SPA uses it to show or hide the registration form and invite field and the admin area; it is a UX hint, never an authorization decision | FR-AUTH-1, FR-UX-1 |
 
 ## 4. Account, policy and privacy endpoints (Phase 1)
 
 | ID | Method and path | Policy | CSRF | Rate | Notes | FR |
 |---|---|---|---|---|---|---|
-| EP-PRIV-01 | GET `/policies/current` | public | n/a | R-READ (IP) | current terms/privacy versions, effective dates, content hashes, URLs of the rendered pages | FR-PRIV-3 |
+| EP-PRIV-01 | GET `/policies/current` | public | n/a | R-READ (IP) | current terms/privacy versions, effective dates, content hashes, URLs of the rendered pages; as served: `200 {policies: [{kind: "terms"|"privacy", version, effective_at, content_hash: lowercase hex SHA-256 of the exact document bytes, url: "/policies/<kind>/<version>" (app-relative SPA route)}]}` | FR-PRIV-3 |
+| EP-PRIV-08 | GET `/policies/{kind}/{version}` | public | n/a | R-READ (IP) | document text for the SPA policy page: `200 {kind, version, effective_at, is_current, content_hash, draft: bool, text}`; `text` is the file whose SHA-256 the `policy_documents` row records (served only when the hash matches, else `404`); unknown kind/version `404`. `draft` is true while the text carries the B-09 marker "DRAFT, not legal advice"; the SPA then shows a fixed "DRAFT, not legal advice (B-09)" notice. The SPA renders `text` as plain text, never as HTML | FR-PRIV-3 |
 | EP-PRIV-02 | POST `/me/policy-acceptances` | session | token | R-WRITE | body `{terms_version, privacy_version}`; must match current; idempotent | FR-PRIV-3.2, FR-AUTH-1.4 |
 | EP-PRIV-03 | GET `/me/export` | verified+reauth | n/a (safe method, but `Sec-Fetch-Site` same-origin enforced and re-auth within 5 minutes required, so a stolen session cookie alone cannot exfiltrate the profile) | R-EXPORT | streams `application/json` attachment containing profile, preferences, job states, reports, match cache excluded; owner only; audited | FR-PRIV-1 |
 | EP-PRIV-04 | POST `/me/deletion` | verified+reauth | token | R-WRITE | body `{confirm: "DELETE"}`; `202 {"status":"queued","expected_by": ts}`; calls `user_set_status` (self, reauth proof), which revokes all sessions immediately and creates the queued deletion request; purge runs after the grace period (default 60 min) through `delete_user` (DATABASE_SCHEMA 6.3) | FR-PRIV-2 |
 | EP-PRIV-05 | POST `/me/deletion-status` | public | origin check + JSON-only (unauthenticated unsafe endpoint, 1.3) | R-AUTH (IP; scope `priv_deletion_status_ip`, 1.7) | optional status check using a token emailed at request time (no session exists afterwards). The token is NEVER in the URL path or query string (so it cannot reach access logs, proxies, browser history or `Referer`): the emailed link is `https://<app>/deletion-status#token=...`, the SPA reads and clears the fragment and sends body `{"token": "<token>"}`; response `200 {"status": "queued"|"purging"|"completed"|"cancelled"}`. Token: 32 random bytes (`secrets.token_urlsafe(32)`), only its SHA-256 stored in `deletion_requests.status_token_hash` (not readable by app roles; looked up through `deletion_status_lookup`), valid 60 days, sent to the user only through a sealed `send_email` job (never stored in readable form), multi-use read-only, reveals only `queued`/`purging`/`completed`/`cancelled` and nothing about the account; unknown or expired tokens return `404 NOT_FOUND`; `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. The emailed link carries it in the URL fragment like verify/reset links and the API receives it only in the POST body (resolves SECURITY F-13; SEC-AUTH-12 asserts no token in any access or application log line and no GET route that accepts it) | FR-PRIV-2 (S) |
 | EP-PRIV-06 | GET `/me/policy-acceptances` | verified | n/a | R-READ | own acceptance history: policy kind, version, content hash, `accepted_at`; supports the re-acceptance screen and NFR-PRIV evidence | FR-PRIV-3.2 |
-| EP-PRIV-07 | POST `/me/password` | verified+reauth | token | R-AUTH | `current_password`, `new_password`; rotates session id, revokes other sessions | FR-AUTH-3 |
+| EP-PRIV-07 | POST `/me/password` | verified+reauth | token | R-AUTH | body `{new_password}` only (extra keys are `422`): instead of `current_password`, the session must hold a fresh re-auth proof (`POST /auth/reauth` with the password within the last 5 minutes, `REAUTH_WINDOW`), else `401 REAUTH_REQUIRED`; `204`, rotates session id (new cookie), revokes other sessions | FR-AUTH-3 |
 
 ## 5. Profile endpoints (Phase 1; policy `verified`, all object-scoped to caller)
 
@@ -279,7 +280,7 @@ EP-TECH-01 `GET /tech/digest` (personalized, cursor); EP-TECH-02 `GET /tech/item
 | FR-MATCH-1 to 4 | EP-JOB-01, EP-JOB-02, EP-MATCH-01 |
 | FR-PRIV-1 | EP-PRIV-03 |
 | FR-PRIV-2 | EP-PRIV-04, EP-PRIV-05, EP-AUTH-09 |
-| FR-PRIV-3 | EP-PRIV-01, EP-PRIV-02, EP-PRIV-06, EP-AUTH-01 |
+| FR-PRIV-3 | EP-PRIV-01, EP-PRIV-02, EP-PRIV-06, EP-PRIV-08, EP-AUTH-01 |
 | FR-ADM-1 | EP-ADM-01 to 10 |
 | FR-ADM-2 | EP-ADM-11 (Phase 5) |
 | FR-APP-1 to 5 | EP-APP-01 to 10 |

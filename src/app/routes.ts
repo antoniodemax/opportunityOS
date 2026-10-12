@@ -15,6 +15,7 @@ export type RouteId =
   | 'forgot-password'
   | 'reset-password'
   | 'job-detail'
+  | 'policy'
   | 'system'
   | 'not-found'
 
@@ -44,6 +45,8 @@ export const ROUTES: readonly RouteDef[] = [
   { id: 'reset-password', path: '/reset-password', title: 'Reset password', nav: null },
   // One URL-safe id segment (UUIDs in practice); anything else is not found.
   { id: 'job-detail', path: '/opportunities/:id', title: 'Job', nav: null, pattern: /^\/opportunities\/([A-Za-z0-9_-]{1,64})$/ },
+  // Public policy documents (EP-PRIV-01 urls); kind and version are closed patterns.
+  { id: 'policy', path: '/policies/:kind/:version', title: 'Policy document', nav: null, pattern: /^\/policies\/(terms|privacy)\/([0-9A-Za-z][0-9A-Za-z.-]{0,31})$/ },
   { id: 'system', path: '/system/states', title: 'Interface states', nav: null, devOnly: true },
 ]
 
@@ -69,6 +72,14 @@ export function matchRoute(pathname: string, { includeDevRoutes = false }: { inc
 export function jobIdFromPath(pathname: string): string | null {
   const match = /^\/opportunities\/([A-Za-z0-9_-]{1,64})$/.exec(normalizePath(pathname))
   return match?.[1] ?? null
+}
+
+/** The kind and version of /policies/:kind/:version, or null. */
+export function policyFromPath(pathname: string): { kind: 'terms' | 'privacy'; version: string } | null {
+  const match = /^\/policies\/(terms|privacy)\/([0-9A-Za-z][0-9A-Za-z.-]{0,31})$/.exec(normalizePath(pathname))
+  if (match === null) return null
+  const kind = match[1] === 'terms' ? 'terms' : 'privacy'
+  return { kind, version: match[2] ?? '' }
 }
 
 export function documentTitle(route: RouteDef): string {

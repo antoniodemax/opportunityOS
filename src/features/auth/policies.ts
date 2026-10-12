@@ -8,3 +8,11 @@ export function policyLinksAvailable(policies: CurrentPolicies): boolean {
     doc.url !== null && (toInternalPath(doc.url) !== null || safeExternalUrl(doc.url) !== null)
   return ok(policies.terms) && ok(policies.privacy)
 }
+
+/** Blank-line separated paragraphs of a policy document; each is rendered as plain text. */
+export function policyParagraphs(text: string): string[] {
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0)
+}

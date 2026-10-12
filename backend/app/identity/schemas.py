@@ -83,6 +83,20 @@ class PolicyOut(BaseModel):
     kind: str
     version: str
     effective_at: datetime
+    content_hash: str  # lowercase hex SHA-256 of the exact document bytes
+    url: str  # app-relative SPA route that renders the document
+
+
+class PolicyTextOut(BaseModel):
+    """EP-PRIV-08: plain text (Markdown source), rendered by the SPA as text, never HTML."""
+
+    kind: str
+    version: str
+    effective_at: datetime
+    is_current: bool
+    content_hash: str
+    draft: bool
+    text: str
 
 
 class PoliciesOut(BaseModel):

@@ -435,3 +435,38 @@ Next command: independent review of the T14/T24 diff (`git diff -- src`), then r
 - `app/sources/ingest.py`: when fetched > 0 and quarantined/fetched > 0.5, the run is recorded `partial` with `error_summary = QUARANTINE_THRESHOLD`. `mark_missed` is skipped for that pass, `consecutive_failures` is incremented (with `last_error_at`, exponential backoff and no `last_success_at`), and `last_seen_at` advances for quarantined ids that already exist (new `app/jobs/upsert.touch_seen`). Two mass-quarantine passes therefore no longer flag every job "may be closed" while health shows success.
 - Tests written first (both failed before the fix): `test_mass_quarantine_is_partial_degraded_and_never_marks_jobs_missed` (all-throwing adapter over two passes: `missed_refreshes` stays 0, `last_seen_at` advanced, `consecutive_failures == 2`, `last_success_at` unchanged) and `test_one_bad_item_out_of_eight_still_counts_as_complete` (1 throwing item on the 8-item page, two-page pass: `success`/`complete`, `consecutive_failures == 0`). Updated `test_invalid_items_are_quarantined_with_reason_and_not_retried`: the malformed fixture is mostly bad items, so it is now `partial` + `QUARANTINE_THRESHOLD` by design.
 - Results: ruff check (app/sources app/jobs app/worker tests/integration/ingest tests/integration/jobs) All checks passed, format check clean; mypy Success (90 files); `REQUIRE_DB_TESTS=1 ... pytest -q tests/integration/ingest tests/integration/jobs` -> 40 passed. Full suite not re-run for this change.
+
+## Registration blocker fix: policy document URLs and pages (2026-10-12; frontend-engineer + identity policy routes; on top of db4613f; not committed)
+- Backend (`app/identity/{api,service,repo,schemas}.py`, policy code only):
+  - **EP-PRIV-01** `GET /policies/current` now also returns `content_hash` and `url`. `content_hash` is the lowercase hex of `policy_documents.content_sha256`; `url` is `/policies/<kind>/<version>`, an SPA route.
+  - **EP-PRIV-08** `GET /policies/{kind}/{version}` is new and declared `public`. It returns `{kind, version, effective_at, is_current, content_hash, draft, text}`, reading `text` from `data/policies/<kind>-v<version>.md`.
+  - **Integrity rule:** the text is served only when its SHA-256 equals the DB row. A hash mismatch, missing file, unknown kind or version, or a malformed version returns 404 and logs the event `policy.text_*`.
+  - **Draft flag:** `draft` is true while the text contains "DRAFT, not legal advice". The seeded B-09 drafts are unchanged.
+  - `repo.PolicyDoc` gained `content_sha256` and `is_current`, and there is a new `repo.policy_document`. This is an additive change.
+- Meta (`app/main.py`): `/meta/features` now includes `sources` (enabled register keys) and `policy_versions` (`{terms, privacy}`). The shape stays constant: with no readable database they are `[]` and `null`.
+- EP-PRIV-07 `POST /me/password` behaviour is unchanged. The code (`Policy.VERIFIED_REAUTH`, `REAUTH_WINDOW` = 5 min, `NewPasswordIn` extra=forbid) needs a fresh re-auth proof instead of `current_password`, and sending `current_password` gets a 422. API_SPEC now documents this.
+- API_SPEC: EP-PRIV-01 as served, the new EP-PRIV-08 row and traceability entry, EP-PRIV-07 body and re-auth rule, EP-META-01 `sources`/`policy_versions` semantics.
+- SPA:
+  - **Route:** `policy` at `/policies/(terms|privacy)/<version>`. The version must start alphanumeric, and `..` is refused in both the route and `getPolicyText`.
+  - **`PolicyPage.tsx`:** splits the text into paragraphs on blank lines and renders each through `SafeText`, so Markdown and markup stay visible text and nothing is rendered as HTML. A fixed notice reads "DRAFT, not legal advice (B-09). This is placeholder text, not the final document." There is also a not-current notice, the effective date and the SHA-256.
+  - **Decoders:** `decodePolicyText`, and `contentHash` on `PolicyDoc`.
+  - **Gate:** RegisterPage and PolicyGate are unchanged. They now open because the server sends valid app-relative URLs; `policyLinksAvailable` is not loosened.
+- Tests written first, and observed failing before the code:
+  - `tests/integration/identity/test_policy_documents.py`: hash + url, text matches hash, DRAFT/B-09 label, unknown/malformed 404/422, public without session, meta `policy_versions`/`sources` including enabled jobicy. Before the code: 3 failed, 1 passed.
+  - `tests/unit/platform/test_meta_features.py`: constant shape without a DB. Before the code: 1 failed.
+  - `src/api/auth.test.ts`, `src/app/routes.test.ts`, `src/features/auth/policies.test.ts`. Before the code: 2 files failed.
+- Live UI registration, Compose: `docker compose --env-file .env --env-file <scratch>/smoke.env up -d --wait api worker web mailpit` (db was already up).
+  - **Curl checks via :5173:** `/policies/current` carried hashes and urls, `/meta/features` returned `"sources":[],"policy_versions":{"terms":"1","privacy":"1"}`, and `/policies/terms/1` returned `draft:true` with the text.
+  - **Invite:** `create-invite --email smoke2@example.test` rc 0.
+  - **Headless Chrome (CDP), policy page:** `/policies/terms/1` rendered the DRAFT notice and the text.
+  - **Headless Chrome, sign-up:** `/register` showed links `/policies/terms/1` and `/policies/privacy/1` and no "not available" state. The form was filled with keyboard input (email, password twice, invite, checkbox) and submitted.
+  - **Result:** the network log showed `200 /api/v1/policies/current` then `202 /api/v1/auth/register`, the page navigated to `/check-email?kind=register` with the check-email copy, and Mailpit received "Confirm your email address" for smoke2@example.test. The console had only Vite and React DevTools messages.
+  - **Screenshots** in the scratchpad `shots2/`: `policy-terms-1.png`, `register-filled.png`, `check-email.png`.
+  - **Shutdown:** `docker compose stop api worker web mailpit`; db is still up and volumes are untouched.
+- Gates:
+  - **Frontend:** `rtk proxy npm run lint` rc 0, `rtk proxy npx eslint .` rc 0, `npm run typecheck` rc 0, `npm test` 158 pass / 0 fail, `npm run build` rc 0 (JS 343.33 kB / 102.63 kB gzip), `npm run size` `PASS: initial JS 101.73 kB gzip, budget 200 kB`.
+  - **Backend:** `ruff check` and `ruff format --check` on the 7 touched backend files were clean. `uv run mypy` found no issues in 90 source files. `pytest -q tests/unit` gave 1032 passed. `REQUIRE_DB_TESTS=1 TEST_ADMIN_URL=... uv run --env-file ../.env pytest -q tests/integration/identity tests/security/test_route_policies.py` gave 121 passed.
+- Remaining:
+  - EP-PRIV-08 has no per-IP R-READ limit, the same as the other public reads while `ip_limits` is off.
+  - The policy text is still the B-09 placeholder.
+  - Markdown headings show as literal `#` text, which is deliberate: the SPA does not interpret Markdown.

@@ -22,9 +22,20 @@ def test_features_shape_and_no_auth(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     body = response.json()
-    assert set(body) == {"registration_mode", "email", "admin_api", "ip_limits", "ai"}
+    assert set(body) == {
+        "registration_mode",
+        "email",
+        "admin_api",
+        "ip_limits",
+        "ai",
+        "sources",
+        "policy_versions",
+    }
     # RG2 L4: the mode comes from system_settings; with no database it is reported closed.
     assert body["registration_mode"] == "closed"
+    # Constant shape without a database: no enabled sources known, versions unknown (null).
+    assert body["sources"] == []
+    assert body["policy_versions"] is None
     assert body["email"] is False
     assert body["ai"] is False
     for key in ("email", "admin_api", "ip_limits", "ai"):

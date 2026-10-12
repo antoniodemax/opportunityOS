@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import TextClause, bindparam, text
 from sqlalchemy.dialects.postgresql import BYTEA
@@ -240,16 +241,36 @@ class PolicyDoc:
     kind: str
     version: str
     effective_at: datetime
+    content_sha256: bytes = b""
+    is_current: bool = True
+
+
+_POLICY_COLUMNS = "id, kind, version, effective_at, content_sha256, is_current"
+
+
+def _policy(r: Any) -> PolicyDoc:
+    return PolicyDoc(r[0], r[1], r[2], r[3], bytes(r[4]), bool(r[5]))
 
 
 def current_policies(session: Session) -> dict[str, PolicyDoc]:
     rows = session.execute(
         text(
-            "SELECT id, kind, version, effective_at FROM public.policy_documents "
+            f"SELECT {_POLICY_COLUMNS} FROM public.policy_documents "  # noqa: S608 fixed columns
             "WHERE is_current ORDER BY kind"
         )
     ).all()
-    return {r[1]: PolicyDoc(r[0], r[1], r[2], r[3]) for r in rows}
+    return {r[1]: _policy(r) for r in rows}
+
+
+def policy_document(session: Session, kind: str, version: str) -> PolicyDoc | None:
+    row = session.execute(
+        text(
+            f"SELECT {_POLICY_COLUMNS} FROM public.policy_documents "  # noqa: S608 fixed columns
+            "WHERE kind = :k AND version = :v"
+        ),
+        {"k": kind, "v": version},
+    ).first()
+    return None if row is None else _policy(row)
 
 
 def policy_acceptance_required(session: Session, scope: TenantScope) -> bool:
