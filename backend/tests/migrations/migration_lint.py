@@ -1,6 +1,8 @@
 """Expand/contract lint for migration files (P1-T03 acceptance 5; TEST_STRATEGY 5 NFR-REL-4.2).
 
-Flags, inside ``upgrade()`` only (downgrades legitimately drop what upgrade created):
+Flags, inside ``upgrade()`` and every other module-level function except ``downgrade()``
+(downgrades legitimately drop what upgrade created; helpers that ``upgrade()`` calls are linted
+too, P1-T07):
 - ``op.drop_column`` / ``op.drop_table``                         rule ``drop``
 - ``op.alter_column(..., type_=...)``                             rule ``type-change``
 - ``op.create_index`` without ``postgresql_concurrently=True``    rule ``index-not-concurrent``
@@ -81,7 +83,7 @@ def lint_source(source: str, path: str = "<string>") -> list[Finding]:
     lines = source.splitlines()
     findings: list[Finding] = []
     for fn in tree.body:
-        if not (isinstance(fn, ast.FunctionDef) and fn.name == "upgrade"):
+        if not (isinstance(fn, ast.FunctionDef) and fn.name != "downgrade"):
             continue
         for node in ast.walk(fn):
             if not isinstance(node, ast.Call):

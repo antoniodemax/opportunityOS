@@ -51,6 +51,9 @@ def test_allowed_fields_are_exactly_the_documented_set() -> None:
                 "ua_family",
                 "error_code",
                 "error_class",
+                # P1-T07 worker/audit events: a fixed job-type code and a count, nothing personal
+                "job_type",
+                "count",
             }
         )
         == ALLOWED_FIELDS

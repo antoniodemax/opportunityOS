@@ -7,7 +7,12 @@ import pytest
 
 from tests.conftest import DbCluster
 from tests.migrations.conftest import connect
-from tests.migrations.privilege_matrix import matrix_diff
+from tests.migrations.privilege_matrix import (
+    EXPECTED_COLUMNS,
+    EXPECTED_DEFINERS,
+    EXPECTED_TABLES,
+    matrix_diff,
+)
 
 pytestmark = pytest.mark.sec("SEC-DB-09")
 
@@ -35,15 +40,22 @@ def test_matrix_flags_unlisted_objects_and_extra_grants(
         listed = matrix_diff(
             mig,
             expected_tables={
+                **EXPECTED_TABLES,
                 "public.alembic_version": {
                     "app_api": frozenset({"SELECT", "INSERT"}),
                     "app_worker": frozenset({"SELECT"}),
                 },
                 "public.matrix_probe": {},
             },
-            expected_columns={"public.matrix_probe": {"app_worker": frozenset({("SELECT", "id")})}},
+            expected_columns={
+                **EXPECTED_COLUMNS,
+                "public.matrix_probe": {"app_worker": frozenset({("SELECT", "id")})},
+            },
             # Even when "expected", PUBLIC EXECUTE on a definer is always a problem.
-            expected_definers={"public.matrix_probe_fn()": ("app_migrator", frozenset({"PUBLIC"}))},
+            expected_definers={
+                **EXPECTED_DEFINERS,
+                "public.matrix_probe_fn()": ("app_migrator", frozenset({"PUBLIC"})),
+            },
         )
         mig.rollback()
     joined = "\n".join(problems)

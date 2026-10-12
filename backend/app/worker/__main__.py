@@ -1,0 +1,86 @@
+"""``python -m app.worker`` (P1-T07 acceptance 5).
+
+- default: polling loop; SIGTERM/SIGINT finish the current job, then exit 0;
+- ``--once``: drain due jobs, run retention once, exit 0 (for hosts that only offer scheduled
+  one-shot runs, ADR 0005);
+- exit 2 on unsafe configuration (no ``DATABASE_URL``, refused settings, or a role other than
+  ``app_worker``). Output: allow-listed JSON log events only (no URL, no message text).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import signal
+import sys
+from pathlib import Path
+from types import FrameType
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.platform.db import create_db_engine, session_factory
+from app.platform.logging import configure_logging, log_event
+from app.platform.settings import SettingsError, load_settings
+from app.worker.handlers import HANDLERS
+from app.worker.loop import Worker
+
+logger = logging.getLogger("app.worker")
+
+
+def _parse(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m app.worker")
+    parser.add_argument("--once", action="store_true", help="drain due jobs, then exit 0")
+    parser.add_argument("--poll-interval", type=float, default=1.0, help="seconds when idle")
+    parser.add_argument("--batch", type=int, default=5, help="jobs claimed per round")
+    parser.add_argument("--heartbeat-file", type=Path, default=None, help="touched every round")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse(argv)
+    configure_logging("INFO")  # before settings, so their warnings are JSON events too
+    try:
+        settings = load_settings()
+    except SettingsError:
+        log_event(logger, logging.ERROR, "worker.settings_refused")
+        return 2
+    configure_logging(settings.log_level)
+    if settings.database_url is None:
+        log_event(logger, logging.ERROR, "worker.no_database_url")
+        return 2
+
+    engine = create_db_engine(settings.database_url.get_secret_value(), pool_size=2, max_overflow=0)
+    worker = Worker(
+        session_factory(engine),
+        HANDLERS,
+        batch_size=args.batch,
+        poll_interval=args.poll_interval,
+        heartbeat=args.heartbeat_file,
+    )
+
+    def _stop(signum: int, _frame: FrameType | None) -> None:
+        log_event(logger, logging.INFO, "worker.stop_requested")
+        worker.stop()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    try:
+        try:
+            worker.check_role()
+        except RuntimeError:
+            log_event(logger, logging.ERROR, "worker.wrong_role")
+            return 2
+        except SQLAlchemyError as exc:
+            log_event(logger, logging.ERROR, "worker.database_unavailable", exc=exc)
+            return 2
+        if args.once:
+            worker.run_once()
+        else:
+            worker.run_forever()
+    finally:
+        engine.dispose()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

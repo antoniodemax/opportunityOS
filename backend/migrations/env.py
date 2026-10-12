@@ -12,6 +12,8 @@ from __future__ import annotations
 import os
 from logging.config import fileConfig
 
+import app.audit.models
+import app.queue.models  # noqa: F401  (register every model on Base.metadata for M-drift)
 from alembic import context
 from app.platform.db import Base
 from sqlalchemy import Connection, create_engine, pool

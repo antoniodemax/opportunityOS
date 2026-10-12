@@ -39,6 +39,11 @@ ignore = ["N818"]  # error classes mirror API_SPEC 1.5 names (NotFound, Conflict
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
+# Integration tests compose SQL from test-controlled constants (ids they generated, fixed
+# column lists); no external input reaches those strings.
+"tests/integration/**" = ["S101", "S105", "S106", "S608"]
+# SEC-DB-22 case table: one unbroken SQL statement per refused transition reads best.
+"tests/integration/queue/test_worker_guard.py" = ["S101", "S608", "E501"]
 
 [tool.mypy]
 strict = true
@@ -58,3 +63,18 @@ markers = [
 [tool.coverage.run]
 source = ["app"]
 branch = true
+
+# Import boundaries (ARCHITECTURE module boundaries; P1-T07 acceptance 6 adds the first contract,
+# P1-T15 appends the source-adapter contracts and adds app.sources.adapters to source_modules
+# below). Run: uv run lint-imports
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+id = "worker-queue-not-approvals"
+name = "Capability separation: worker, queue and handlers never import app.approvals"
+type = "forbidden"
+source_modules = ["app.worker", "app.queue"]
+# app.approvals does not exist until Phase 3; the contract is active now and bites then.
+forbidden_modules = ["app.approvals"]
+allow_indirect_imports = false

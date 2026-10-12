@@ -78,7 +78,9 @@ def build_spike_db(cluster: DbCluster) -> SpikeDb:
 
     name = create_scratch_database(cluster)
     try:
-        command.upgrade(alembic_cfg(cluster, name), "head")  # type: ignore[arg-type]
+        # Pinned to the baseline since P1-T07: head now has the real audit tables, which the
+        # spike's stand-in schema would collide with (the spike is deleted in P1-T09/T10).
+        command.upgrade(alembic_cfg(cluster, name), "0001_baseline")  # type: ignore[arg-type]
         spike = SpikeDb(name=name, users=_seed_users(), keys={1: secrets.token_bytes(32)})
         with connect(cluster, "app_migrator", name) as conn, conn.begin():
             raw = conn.connection.driver_connection

@@ -147,6 +147,20 @@ def grant_app_roles_sql(
     return statements
 
 
+def grant_owner_role_sql(table: str, owner: str, privileges: Sequence[str]) -> list[str]:
+    """Table privileges of a NOLOGIN owner role (DATABASE_SCHEMA 2.1 "Owner roles" table).
+
+    Additive (GRANT only): the owner roles hold nothing until a migration grants it, and the
+    privilege-matrix test (SEC-DB-09) asserts the exact result.
+    """
+    qualified = _qualified(table)
+    (role,) = _roles([owner], OWNER_ROLES)
+    checked = _privileges(privileges)
+    if not checked:
+        raise HelperArgumentError("privileges must not be empty")
+    return [f"GRANT {', '.join(checked)} ON TABLE {qualified} TO {role}"]
+
+
 # --- SECURITY DEFINER template (DATABASE_SCHEMA 2.4) -----------------------------------------
 
 
@@ -161,11 +175,36 @@ def harden_definer_function_sql(signature: str, owner: str, execute_to: Sequence
     grantees = _roles(execute_to, GRANTEE_ROLES)
     if not grantees:
         raise HelperArgumentError("execute_to must name at least one role")
+    # The migrating role's own grant is an owner ACL entry until the ownership moves, and
+    # ALTER ... OWNER rewrites the old owner's entries to the new owner, so EXECUTE for
+    # app_migrator (audit_append_cli, the owner CLI) is granted by the new owner afterwards.
+    others = [g for g in grantees if g != MIGRATOR_ROLE]
     statements = [
         f"ALTER FUNCTION {sig} SECURITY DEFINER",
         f"ALTER FUNCTION {sig} SET search_path = {DEFINER_SEARCH_PATH}",
         f"REVOKE ALL ON FUNCTION {sig} FROM PUBLIC",
-        f"GRANT EXECUTE ON FUNCTION {sig} TO {', '.join(grantees)}",
+    ]
+    if others:
+        statements.append(f"GRANT EXECUTE ON FUNCTION {sig} TO {', '.join(others)}")
+    statements += _with_transient_create(schema, role, [f"ALTER FUNCTION {sig} OWNER TO {role}"])
+    if MIGRATOR_ROLE in grantees:
+        statements += [
+            f"SET LOCAL ROLE {role}",
+            f"GRANT EXECUTE ON FUNCTION {sig} TO {MIGRATOR_ROLE}",
+            "RESET ROLE",
+        ]
+    return statements
+
+
+def harden_internal_definer_function_sql(signature: str, owner: str) -> list[str]:
+    """The 2.4 template for a definer that NOBODY may execute (only its owner, from other
+    definers it owns), e.g. the audit chain core ``audit_chain_append``."""
+    sig, schema = _signature(signature)
+    (role,) = _roles([owner], OWNER_ROLES)
+    statements = [
+        f"ALTER FUNCTION {sig} SECURITY DEFINER",
+        f"ALTER FUNCTION {sig} SET search_path = {DEFINER_SEARCH_PATH}",
+        f"REVOKE ALL ON FUNCTION {sig} FROM PUBLIC",
     ]
     statements += _with_transient_create(schema, role, [f"ALTER FUNCTION {sig} OWNER TO {role}"])
     return statements
@@ -275,6 +314,14 @@ def grant_app_roles(table: str, *, api: Sequence[str] = (), worker: Sequence[str
 
 def harden_definer_function(signature: str, owner: str, execute_to: Sequence[str]) -> None:
     _run(harden_definer_function_sql(signature, owner, execute_to))
+
+
+def grant_owner_role(table: str, owner: str, privileges: Sequence[str]) -> None:
+    _run(grant_owner_role_sql(table, owner, privileges))
+
+
+def harden_internal_definer_function(signature: str, owner: str) -> None:
+    _run(harden_internal_definer_function_sql(signature, owner))
 
 
 def harden_invoker_function(signature: str) -> None:

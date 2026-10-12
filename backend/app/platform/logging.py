@@ -23,6 +23,9 @@ ALLOWED_FIELDS: frozenset[str] = frozenset(
         "ua_family",
         "error_code",
         "error_class",
+        # P1-T07 (worker, audit verify): job types match ^[a-z][a-z0-9_]{0,62}$ (DB CHECK)
+        "job_type",
+        "count",
     }
 )
 

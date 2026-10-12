@@ -60,3 +60,24 @@ def test_concurrent_index_and_downgrade_drops_are_fine() -> None:
         """
     )
     assert lint_source(source) == []
+
+
+def test_module_level_helpers_called_by_upgrade_are_linted() -> None:
+    """P1-T07: a step moved into a helper function must not escape the lint."""
+    source = textwrap.dedent(
+        """
+        def _create_tables():
+            op.execute("CREATE INDEX ix_a ON t (a)")
+            op.drop_table("old")
+
+        def _drop_everything():  # used by downgrade only, still linted: annotate or inline
+            pass
+
+        def upgrade():
+            _create_tables()
+
+        def downgrade():
+            op.execute("DROP TABLE t")
+        """
+    )
+    assert sorted(f.rule for f in lint_source(source)) == ["drop", "index-not-concurrent"]

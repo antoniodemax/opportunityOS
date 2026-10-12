@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from migrations import helpers
 from tests.conftest import DbCluster
 from tests.migrations.conftest import connect
+from tests.migrations.privilege_matrix import EXPECTED_DEFINERS
 from tests.migrations.schema_assertions import (
     definer_functions,
     function_info,
@@ -67,6 +68,44 @@ def test_definer_template_statements() -> None:
         "ALTER FUNCTION public.f(uuid) OWNER TO identity_owner",
         "REVOKE CREATE ON SCHEMA public FROM identity_owner",
     ]
+
+
+def test_definer_grant_to_the_migrator_survives_the_owner_change() -> None:
+    """ALTER OWNER rewrites the old owner's ACL entries, so the migrator grant comes after."""
+    sql = helpers.harden_definer_function_sql("public.f()", "audit_owner", ["app_migrator"])
+    assert sql[-3:] == [
+        "SET LOCAL ROLE audit_owner",
+        "GRANT EXECUTE ON FUNCTION public.f() TO app_migrator",
+        "RESET ROLE",
+    ]
+    assert not any(s.startswith("GRANT EXECUTE") for s in sql[:-3])
+
+
+def test_internal_definer_has_no_grantee() -> None:
+    """P1-T07: the audit chain core is a definer nobody may EXECUTE (DATABASE_SCHEMA 2.4)."""
+    sql = helpers.harden_internal_definer_function_sql("public.core(text)", "audit_owner")
+    assert sql == [
+        "ALTER FUNCTION public.core(text) SECURITY DEFINER",
+        "ALTER FUNCTION public.core(text) SET search_path = pg_catalog, pg_temp",
+        "REVOKE ALL ON FUNCTION public.core(text) FROM PUBLIC",
+        "GRANT CREATE ON SCHEMA public TO audit_owner",
+        "ALTER FUNCTION public.core(text) OWNER TO audit_owner",
+        "REVOKE CREATE ON SCHEMA public FROM audit_owner",
+    ]
+    with pytest.raises(helpers.HelperArgumentError):
+        helpers.harden_internal_definer_function_sql("public.core(text)", "app_api")
+
+
+def test_owner_role_grants_are_validated() -> None:
+    assert helpers.grant_owner_role_sql("t", "purge_owner", ["SELECT (id, a)", "DELETE"]) == [
+        "GRANT SELECT (id, a), DELETE ON TABLE public.t TO purge_owner"
+    ]
+    with pytest.raises(helpers.HelperArgumentError):
+        helpers.grant_owner_role_sql("t", "app_api", ["SELECT"])
+    with pytest.raises(helpers.HelperArgumentError):
+        helpers.grant_owner_role_sql("t", "purge_owner", ["ALL"])
+    with pytest.raises(helpers.HelperArgumentError):
+        helpers.grant_owner_role_sql("t", "purge_owner", [])
 
 
 def test_every_trigger_helper_enables_always() -> None:
@@ -220,4 +259,5 @@ def test_baseline_block_truncate_function_is_hardened(migrator: Connection) -> N
     assert not info.security_definer
     assert info.config == ("search_path=pg_catalog, pg_temp",)
     assert not public_can_execute(migrator, "public.block_truncate()")
-    assert definer_functions(migrator) == []  # baseline adds no definer function
+    # baseline adds no definer; every definer at head is one the matrix lists (P1-T07 on)
+    assert {sig for sig, _, _ in definer_functions(migrator)} == set(EXPECTED_DEFINERS)

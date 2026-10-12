@@ -148,11 +148,23 @@ services:
     environment:
       <<: *runtime_env
       DATABASE_URL: postgresql+psycopg://app_worker:${APP_WORKER_DB_PASSWORD:?APP_WORKER_DB_PASSWORD is required}@db:5432/opportunity
-    # PLACEHOLDER until P1-T07 adds app.worker; P1-T07 replaces this with: python -m app.worker
-    command:
-      - python
-      - -c
-      - "import time; print('worker: NOT IMPLEMENTED until P1-T07; idling', flush=True); time.sleep(10**9)"
+    # P1-T07: the polling worker (ADR 0005). It runs the code baked into the image (no source
+    # mount, so CI and dev behave alike; rebuild with `docker compose build api` after changes).
+    # One-shot drain: docker compose exec -T worker python -m app.worker --once
+    command: ["python", "-m", "app.worker", "--heartbeat-file", "/tmp/worker-heartbeat"]
+    # SIGTERM finishes the current job, then exits 0 (graceful stop within the grace period).
+    stop_grace_period: 30s
+    healthcheck:
+      # Healthy while the loop writes its heartbeat (every round, ~1 s when idle).
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/worker-heartbeat') < 60 else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     networks: [backend]
     depends_on:
       migrate:

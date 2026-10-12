@@ -8,7 +8,9 @@ the documented matrix (P1-T07 audit/queue, P1-T08 sources/jobs, P1-T09/T10 ident
 
 Scope of each check:
 - every relation in schemas ``public`` and ``ext`` (tables, views, sequences, ...) is listed;
-- table-level privileges of PUBLIC, ``app_api`` and ``app_worker`` equal the listed set exactly;
+- table-level privileges of PUBLIC, ``app_api``, ``app_worker`` and every owner role equal the
+  listed set exactly (owner roles: DATABASE_SCHEMA 2.1 "Owner roles" table, for the relations
+  that exist so far);
 - column-level privileges of those grantees equal the listed set exactly;
 - every SECURITY DEFINER function is listed with its owner and EXACT EXECUTE grantees
   (PUBLIC never).
@@ -21,7 +23,15 @@ from typing import Any
 
 from sqlalchemy import Connection, text
 
-GRANTEES = ("PUBLIC", "app_api", "app_worker")
+OWNER_ROLES = (
+    "gate_owner",
+    "identity_owner",
+    "audit_owner",
+    "purge_owner",
+    "admin_owner",
+    "limiter_owner",
+)
+GRANTEES = ("PUBLIC", "app_api", "app_worker", *OWNER_ROLES)
 SCHEMAS = ("public", "ext")
 
 TablePrivileges = Mapping[str, frozenset[str]]  # grantee -> privileges
@@ -35,12 +45,83 @@ EXPECTED_TABLES: dict[str, TablePrivileges] = {
         "app_api": frozenset({"SELECT"}),
         "app_worker": frozenset({"SELECT"}),
     },
+    # 0002_audit_queue (P1-T07; DATABASE_SCHEMA 2.1, 6.1, 6.2)
+    "public.background_jobs": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT"}),
+        "purge_owner": frozenset({"DELETE"}),  # retention_purge (terminal rows past 30 days)
+    },
+    "public.audit_events": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT"}),
+        "audit_owner": frozenset({"INSERT", "SELECT"}),
+    },
+    "public.audit_chain_heads": {
+        "app_api": frozenset({"SELECT"}),
+        "app_worker": frozenset({"SELECT"}),
+        "audit_owner": frozenset({"INSERT", "SELECT", "UPDATE"}),
+    },
+    "public.audit_principals": {
+        "audit_owner": frozenset({"INSERT", "SELECT"}),
+        "purge_owner": frozenset({"SELECT", "DELETE"}),
+    },
+    "public.auth_failure_events": {
+        "app_api": frozenset({"INSERT"}),
+        "app_worker": frozenset({"SELECT"}),  # no DELETE: retention_purge only (M-3)
+        "purge_owner": frozenset({"DELETE"}),
+    },
 }
 
-EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {}
+
+def _cols(privilege: str, *columns: str) -> frozenset[tuple[str, str]]:
+    return frozenset((privilege, c) for c in columns)
+
+
+EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
+    "public.background_jobs": {
+        "app_api": _cols(
+            "INSERT", "id", "type", "payload", "sealed_secret", "dedupe_key", "run_at"
+        ),
+        "app_worker": _cols(
+            "UPDATE",
+            "status",
+            "run_at",
+            "attempts",
+            "locked_by",
+            "locked_until",
+            "last_error",
+            "sealed_secret",
+            "finished_at",
+        ),
+        "purge_owner": _cols("SELECT", "id", "type", "status", "payload", "finished_at")
+        | _cols("UPDATE", "status", "sealed_secret", "finished_at"),
+        "admin_owner": _cols("SELECT", "id", "type", "status", "attempts", "max_attempts")
+        | _cols("UPDATE", "status", "run_at", "attempts", "last_error"),
+    },
+    "public.auth_failure_events": {
+        "purge_owner": _cols("SELECT", "id", "occurred_at"),
+    },
+}
 
 # signature (regprocedure text) -> (owner, EXECUTE grantees). DATABASE_SCHEMA 2.4.
-EXPECTED_DEFINERS: dict[str, tuple[str, frozenset[str]]] = {}
+_AUDIT_ARGS = "text, text, text, uuid, text, jsonb"
+EXPECTED_DEFINERS: dict[str, tuple[str, frozenset[str]]] = {
+    "public.retention_purge()": ("purge_owner", frozenset({"app_worker"})),
+    f"public.audit_append({_AUDIT_ARGS})": ("audit_owner", frozenset({"app_api", "app_worker"})),
+    f"public.audit_append_gate(uuid, {_AUDIT_ARGS})": ("audit_owner", frozenset({"gate_owner"})),
+    f"public.audit_append_identity(uuid, {_AUDIT_ARGS})": (
+        "audit_owner",
+        frozenset({"identity_owner"}),
+    ),
+    f"public.audit_append_admin(uuid, {_AUDIT_ARGS})": ("audit_owner", frozenset({"admin_owner"})),
+    f"public.audit_append_purge({_AUDIT_ARGS})": ("audit_owner", frozenset({"purge_owner"})),
+    f"public.audit_append_cli({_AUDIT_ARGS})": ("audit_owner", frozenset({"app_migrator"})),
+    # the chain core: no EXECUTE grant at all (only its owner, through the wrappers above)
+    "public.audit_chain_append(text, text, uuid, text, text, text, uuid, text, jsonb)": (
+        "audit_owner",
+        frozenset(),
+    ),
+}
 
 
 # --- Catalog readers ----------------------------------------------------------------------------
