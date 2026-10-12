@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createApiClient } from './client.ts'
-import { decodeJobDetail, decodeJobListPage, decodeMatch, putJobState } from './jobs.ts'
+import { decodeJobDetail, decodeJobListPage, decodeMatch, putJobState, reportJob } from './jobs.ts'
 
 // Shape from API_SPEC 6.1. Synthetic test input only; never shipped in the bundle.
 const ITEM = {
@@ -145,4 +145,141 @@ test('job state: both-true is refused client-side; id is path-encoded', async ()
   await assert.rejects(putJobState(client, 'abc', { saved: true, dismissed: true }))
   await putJobState(client, 'a?b', { saved: true, dismissed: false })
   assert.deepEqual(urls, ['/api/v1/jobs/a%3Fb/state'])
+})
+
+// ---- Bodies exactly as backend/app/jobs/service.py builds them --------------------------
+// Decimals are strings, timestamps are FastAPI's isoformat (+00:00, microseconds), list `fit`
+// counts scored components, detail `fit` lists them, evidence carries the engine's `span`.
+
+const BACKEND_SOURCE = {
+  key: 'jobicy',
+  name: 'Jobicy',
+  attribution_text: 'Jobs provided by Jobicy',
+  last_success_at: '2026-10-12T08:00:00.123456+00:00',
+  stale: false,
+}
+
+const BACKEND_ITEM = {
+  id: '3f1c2d9e-0000-4000-8000-000000000002',
+  title: 'Platform Engineer',
+  company: 'Example Co',
+  locations: ['Kenya', 'Nigeria'],
+  work_arrangement: 'country_remote',
+  country_restrictions: ['KE', 'NG'],
+  posted_at: '2026-10-10T08:00:00+00:00',
+  fetched_at: '2026-10-12T08:00:00.654321+00:00',
+  freshness: 'stale',
+  source: BACKEND_SOURCE,
+  canonical_url: 'https://jobicy.com/jobs/2',
+  apply_url: null,
+  salary: { min: '60000.00', max: '90000.00', currency: 'USD', period: 'year' },
+  sponsorship_status: 'unstated',
+  state: { saved: true, dismissed: false },
+  fit: { score: '71.5', algo_version: 'fit-1', scored_components: 3, unscored: ['salary', 'seniority'] },
+  eligibility_summary: 'unknown',
+}
+
+const EVIDENCE = { source: 'jobGeo', quote: 'Kenya, Nigeria', span: [0, 14], url: null }
+
+const BACKEND_FIT = {
+  score: '71.5',
+  algo_version: 'fit-1',
+  high_fit: true,
+  high_fit_threshold: '70',
+  scored_components: ['skills', 'role', 'arrangement'],
+  unscored: ['salary'],
+  components: [
+    { name: 'skills', weight: 40, scored: true, value: '80.0', matched: ['python'], missing: ['go'], evidence: [EVIDENCE], note: '' },
+    { name: 'salary', weight: 10, scored: false, value: null, matched: [], missing: [], evidence: [], note: 'No salary preference.' },
+  ],
+}
+
+const BACKEND_ELIGIBILITY = {
+  overall: 'unknown',
+  constraints: [
+    { name: 'location', status: 'eligible', evidence: [EVIDENCE], note: '' },
+    { name: 'sponsorship', status: 'not_applicable', evidence: [], note: '' },
+  ],
+}
+
+test('list page: backend service body (decimal strings, +00:00 timestamps, signed cursor)', () => {
+  const page = decodeJobListPage({
+    items: [BACKEND_ITEM, { ...BACKEND_ITEM, id: '3f1c2d9e-0000-4000-8000-000000000003', fit: null, fit_error: 'unavailable' }],
+    next_cursor: 'eyJtIjoicG9zdGVkX2Rlc2MifQ.q2v1Yk4bS0aH3c3Rzx6U-w',
+    approx_total: 42,
+    partial: true,
+  })
+  assert.equal(page.rejectedCount, 0)
+  const [first, second] = page.items
+  assert.deepEqual(first?.salary, { min: 60000, max: 90000, currency: 'USD', period: 'year' })
+  assert.equal(first?.fit?.score, 71.5)
+  assert.equal(first?.fit?.scoredCount, 3)
+  assert.equal(first?.state.saved, true)
+  assert.equal(second?.fit, null)
+  assert.equal(second?.fitUnavailable, true)
+  assert.equal(page.nextCursor, 'eyJtIjoicG9zdGVkX2Rlc2MifQ.q2v1Yk4bS0aH3c3Rzx6U-w')
+  assert.equal(page.approxTotal, 42)
+})
+
+test('detail: backend get_job body, including empty-span evidence and an empty description', () => {
+  const detail = decodeJobDetail({
+    ...BACKEND_ITEM,
+    arrangement_evidence: { source: 'jobGeo', quote: '', url: null },
+    description_sanitized: [],
+    sources: [BACKEND_SOURCE],
+    sponsorship: { status: 'unstated', evidence_quote: null, evidence_url: null },
+    algo_version: 'fit-1',
+    profile_revision: 3,
+    fit: BACKEND_FIT,
+    eligibility: BACKEND_ELIGIBILITY,
+    high_fit_ineligible: false,
+  })
+  assert.deepEqual(detail.arrangementEvidence, [{ source: 'jobGeo', quote: '', url: null }])
+  assert.deepEqual(detail.description, [])
+  assert.equal(detail.match.fit?.highFitThreshold, 70)
+  assert.equal(detail.match.fit?.components[0]?.value, 80)
+  assert.equal(detail.match.fit?.components[1]?.value, null)
+  assert.equal(detail.match.eligibility?.constraints[1]?.status, 'not_applicable')
+  assert.equal(detail.match.profileRevision, 3)
+
+  const failed = decodeJobDetail({
+    ...BACKEND_ITEM,
+    arrangement_evidence: null,
+    description_sanitized: [],
+    sources: [BACKEND_SOURCE],
+    sponsorship: { status: 'unstated', evidence_quote: null, evidence_url: null },
+    fit: null,
+    fit_error: 'unavailable',
+    eligibility: null,
+  })
+  assert.equal(failed.match.fit, null)
+  assert.equal(failed.match.eligibility, null)
+})
+
+test('match: backend match_body', () => {
+  const m = decodeMatch({
+    algo_version: 'fit-1',
+    profile_revision: 3,
+    fit: BACKEND_FIT,
+    eligibility: BACKEND_ELIGIBILITY,
+    high_fit_ineligible: false,
+    computed_at: '2026-10-12T08:00:00.000001+00:00',
+  })
+  assert.equal(m.algoVersion, 'fit-1')
+  assert.equal(m.fit?.score, 71.5)
+  assert.equal(m.eligibility?.overall, 'unknown')
+})
+
+test('report: POST answers 201 with the created report (service.report_job)', async () => {
+  const calls: { url: string; init: RequestInit }[] = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    return new Response(
+      JSON.stringify({ id: 'r1', job_id: BACKEND_ITEM.id, reason: 'spam', status: 'open', created_at: '2026-10-12T08:00:00+00:00' }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } },
+    )
+  }) as unknown as typeof globalThis.fetch
+  await reportJob(createApiClient({ fetch }), BACKEND_ITEM.id, 'spam', '  looks fake  ')
+  assert.equal(calls[0]?.url, `/api/v1/jobs/${BACKEND_ITEM.id}/reports`)
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), { reason: 'spam', note: 'looks fake' })
 })

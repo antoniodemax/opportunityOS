@@ -3,7 +3,7 @@
 // here; the CSRF token returned by login/session is handed to the client's memory store only.
 
 import type { ApiClient } from './client.ts'
-import { anyObject, bool, id, oneOfOr, record, str } from './decode.ts'
+import { anyObject, arr, bool, DecodeError, id, oneOf, oneOfOr, record, str, timestamp, type Json } from './decode.ts'
 
 export type Role = 'user' | 'admin'
 
@@ -46,8 +46,8 @@ export function decodeSession(value: unknown): Session {
 
 /**
  * EP-AUTH-04 POST /auth/login: {user, csrf_token, email_verified, policy_acceptance_required}.
- * ASSUMPTION: `user` has the same fields as in EP-AUTH-06; `email_verified` may be top-level
- * only, so the top-level value is used when `user.email_verified` is absent.
+ * The backend sends the same SessionOut as EP-AUTH-06 (user.email_verified and a top-level
+ * copy); the top-level value is only a fallback when `user.email_verified` is absent.
  */
 export function decodeLoginResponse(value: unknown): Session {
   const body = record(value, 'login')
@@ -113,9 +113,16 @@ export function reauth(client: ApiClient, password: string): Promise<void> {
   return client.request('POST', '/auth/reauth', { body: { password } })
 }
 
+export type PolicyKind = 'terms' | 'privacy'
+
 export interface PolicyDoc {
   readonly version: string
-  /** App-relative path or https URL of the rendered document; null if the server gave none. */
+  readonly effectiveAt: string
+  /**
+   * App-relative path or https URL of the rendered document; null when the server gives none.
+   * The backend does not send one today (backend/app/identity/schemas.py PolicyOut), although
+   * API_SPEC EP-PRIV-01 lists "URLs of the rendered pages"; the UI must not invent one.
+   */
   readonly url: string | null
 }
 
@@ -124,28 +131,45 @@ export interface CurrentPolicies {
   readonly privacy: PolicyDoc
 }
 
-const VERSION = /^[a-z0-9][a-z0-9_.-]{0,63}$/i
+const VERSION = /^[0-9A-Za-z.-]{1,32}$/
+const POLICY_KINDS = ['terms', 'privacy'] as const
 
-function decodePolicyDoc(value: unknown, path: string): PolicyDoc {
-  const doc = record(value, path)
+function decodePolicyDoc(doc: Json, path: string): PolicyDoc {
   const url = doc.url === null || doc.url === undefined ? null : str(doc.url, `${path}.url`, { max: 2048 })
-  return { version: str(doc.version, `${path}.version`, { pattern: VERSION }), url }
+  return {
+    version: str(doc.version, `${path}.version`, { pattern: VERSION }),
+    effectiveAt: timestamp(doc.effective_at, `${path}.effective_at`),
+    url,
+  }
 }
 
 /**
- * EP-PRIV-01 GET /policies/current. ASSUMPTION (the spec lists the content, not the shape):
- * {terms:{version, url, ...}, privacy:{version, url, ...}}; extra keys are ignored.
+ * EP-PRIV-01 GET /policies/current, as the backend sends it (identity/api.py policies_current):
+ * {policies: [{kind: "terms"|"privacy", version, effective_at}, ...]}. Exactly one current
+ * document per kind is required; unknown kinds are ignored; extra keys are ignored.
  */
 export function decodeCurrentPolicies(value: unknown): CurrentPolicies {
   const body = record(value, 'policies')
-  return { terms: decodePolicyDoc(body.terms, 'terms'), privacy: decodePolicyDoc(body.privacy, 'privacy') }
+  const found: Partial<Record<PolicyKind, PolicyDoc>> = {}
+  arr(body.policies, 'policies.policies', (item, path) => {
+    const doc = record(item, path)
+    if (typeof doc.kind !== 'string' || !(POLICY_KINDS as readonly string[]).includes(doc.kind)) return null
+    const kind = oneOf(doc.kind, POLICY_KINDS, `${path}.kind`)
+    if (found[kind] !== undefined) throw new DecodeError(`${path}.kind`, `duplicate current ${kind} document`)
+    found[kind] = decodePolicyDoc(doc, path)
+    return null
+  }, 20)
+  const { terms, privacy } = found
+  if (terms === undefined) throw new DecodeError('policies', 'no current terms document')
+  if (privacy === undefined) throw new DecodeError('policies', 'no current privacy document')
+  return { terms, privacy }
 }
 
 export function getCurrentPolicies(client: ApiClient, signal?: AbortSignal): Promise<CurrentPolicies> {
   return client.get('/policies/current', decodeCurrentPolicies, signal)
 }
 
-/** EP-PRIV-02. ASSUMPTION: answers 204 (the spec says only "idempotent"). */
+/** EP-PRIV-02: answers 204 (identity/api.py accept_policies). */
 export function acceptPolicies(client: ApiClient, terms: string, privacy: string): Promise<void> {
   return client.request('POST', '/me/policy-acceptances', {
     body: { terms_version: terms, privacy_version: privacy },

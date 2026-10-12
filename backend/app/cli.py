@@ -5,6 +5,7 @@ release step: ``MIGRATOR_DATABASE_URL`` is required here and refused by the API/
     python -m app.cli create-admin --email E                   # allowlisted emails only
     python -m app.cli gate-key rotate | gate-key retire --key-id N
     python -m app.cli seal-keygen                              # EMAIL_SEAL_* pair, shown once
+    python -m app.cli ingest-fixtures [--hold | --release]     # DEV/TEST ONLY, no network
 
 FORCE RLS binds app_migrator too (spike M1.1 F2): user-owned writes set ``app.user_id`` to the
 row's user with ``set_config(..., true)`` inside the transaction. No HTTP route can create
@@ -20,13 +21,18 @@ import os
 import secrets
 import sys
 import uuid
+from pathlib import Path
 
+import httpx
 from sqlalchemy import Connection, Engine, create_engine, pool, text
+from sqlalchemy.orm import sessionmaker
 
 from app.email.seal import generate_keypair
 from app.identity.passwords import PasswordHasher, password_problem
 from app.identity.tokens import invite_hash, new_invite_code, normalize_email
 from app.platform.settings import _is_weak_secret
+from app.sources.ingest import Ingestor, PassReport
+from app.sources.safe_http import SafeHttpClient
 
 MAX_INVITE_DAYS = 30
 
@@ -175,6 +181,152 @@ def gate_key_retire(engine: Engine, key_id: int) -> None:
         raise CliError("no such unretired key")
 
 
+FIXTURE_ENVS = frozenset({"development", "test"})
+FIXTURE_SOURCE_KEY = "jobicy"
+FIXTURE_SOURCE_NAME = "Jobicy (synthetic fixture)"
+FIXTURE_PAGES = ("synthetic_page1_normal.json", "synthetic_page2_continuation.json")
+FIXTURE_EMPTY = "synthetic_page_empty.json"
+FIXTURE_STATUS = "synthetic_status_active_closed_unknown.json"
+_FIXTURE_IP = "93.184.215.14"  # handed to the SSRF guard only; MockTransport opens no socket
+_DEFAULT_FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "jobicy"
+
+
+def _fixture_response(directory: Path, name: str) -> httpx.Response:
+    fixture = json.loads((directory / name).read_text(encoding="utf-8"))
+    return httpx.Response(
+        int(fixture["status"]),
+        headers=fixture["headers"],
+        stream=httpx.ByteStream(json.dumps(fixture["body"]).encode("utf-8")),
+    )
+
+
+HOLD_PREFIX = "[dev fixture hold] "
+HOLD_UNTIL = "9999-12-31T00:00:00+00:00"  # never due: the worker's run_due cannot claim it
+
+
+def _fixture_env_check() -> None:
+    if os.environ.get("APP_ENV", "") not in FIXTURE_ENVS:
+        raise CliError("ingest-fixtures runs only with APP_ENV=development or APP_ENV=test")
+
+
+def ingest_fixtures(engine: Engine, *, fixtures_dir: Path, hold: bool = False) -> PassReport | None:
+    """Dev-only: run the SYNTHETIC Jobicy fixtures through the real ingestion path.
+
+    Refuses unless ``APP_ENV`` is development or test. HTTP is an ``httpx.MockTransport``
+    behind the real ``SafeHttpClient`` (no network). The source register entry is enabled only
+    inside ONE outer database transaction (each ``Ingestor`` unit runs as a SAVEPOINT on the
+    same connection) and restored before that transaction commits, so no other connection,
+    including a running worker, ever sees the Jobicy source enabled (D-001: live ingestion is
+    not authorized). The source ``name`` is set to ``FIXTURE_SOURCE_NAME`` so every fixture
+    job is labelled as synthetic wherever the UI shows its provenance.
+
+    Job visibility requires an enabled source (the kill switch, DATABASE_SCHEMA 5.3), so after
+    the default run the fixture jobs exist but are hidden. ``hold=True`` (``--hold``) is the
+    explicit, reversible opt-in to see them locally: the row stays enabled with
+    ``next_run_at`` = year 9999, so the worker's schedule never claims it (no live fetch), and
+    ``owner_decision_note`` carries ``HOLD_PREFIX``. Only a ``pending`` register entry may be
+    held (a real owner decision is never overwritten). ``release_fixture_hold`` undoes it.
+    """
+    _fixture_env_check()
+    if not (fixtures_dir / FIXTURE_PAGES[0]).is_file():
+        raise CliError("fixture directory not found (pass --fixtures-dir)")
+
+    remaining = list(FIXTURE_PAGES)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/status"):
+            return _fixture_response(fixtures_dir, FIXTURE_STATUS)
+        name = remaining.pop(0) if remaining else FIXTURE_EMPTY
+        return _fixture_response(fixtures_dir, name)
+
+    def http_factory(adapter_key: str, allowed_hosts: frozenset[str]) -> SafeHttpClient:
+        if adapter_key != FIXTURE_SOURCE_KEY:
+            raise CliError(f"unexpected adapter {adapter_key!r}")
+        return SafeHttpClient(
+            allowed_hosts,
+            resolver=lambda host, port: [_FIXTURE_IP],
+            transport=httpx.MockTransport(handler),
+        )
+
+    with engine.connect() as conn, conn.begin():
+        saved = (
+            conn.execute(
+                text(
+                    "SELECT enabled, owner_decision, terms_reviewed_on, owner_decision_on, "
+                    "owner_decision_note FROM public.sources WHERE key = :k FOR UPDATE"
+                ),
+                {"k": FIXTURE_SOURCE_KEY},
+            )
+            .mappings()
+            .first()
+        )
+        if saved is None:
+            raise CliError("the jobicy source register row is missing (run migrations)")
+        note = str(saved["owner_decision_note"] or "")
+        held = note.startswith(HOLD_PREFIX)
+        if hold and not held and saved["owner_decision"] != "pending":
+            raise CliError("--hold is only for a pending register entry; not changing it")
+        conn.execute(
+            text(
+                "UPDATE public.sources SET name = :n, owner_decision = 'approved', "
+                "terms_reviewed_on = COALESCE(terms_reviewed_on, CURRENT_DATE), "
+                "owner_decision_on = COALESCE(owner_decision_on, CURRENT_DATE), "
+                "enabled = true, next_run_at = NULL WHERE key = :k"
+            ),
+            {"n": FIXTURE_SOURCE_NAME, "k": FIXTURE_SOURCE_KEY},
+        )
+        factory = sessionmaker(
+            bind=conn,
+            autoflush=False,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+        report = Ingestor(factory, http_factory).run_source(FIXTURE_SOURCE_KEY)
+        if hold or held:
+            conn.execute(
+                text(
+                    "UPDATE public.sources SET next_run_at = CAST(:h AS timestamptz), "
+                    "owner_decision_note = :note WHERE key = :k"
+                ),
+                {
+                    "h": HOLD_UNTIL,
+                    "note": note if held else HOLD_PREFIX + note,
+                    "k": FIXTURE_SOURCE_KEY,
+                },
+            )
+        else:
+            conn.execute(
+                text(
+                    "UPDATE public.sources SET enabled = :e, owner_decision = :d, "
+                    "terms_reviewed_on = :t, owner_decision_on = :o WHERE key = :k"
+                ),
+                {
+                    "e": saved["enabled"],
+                    "d": saved["owner_decision"],
+                    "t": saved["terms_reviewed_on"],
+                    "o": saved["owner_decision_on"],
+                    "k": FIXTURE_SOURCE_KEY,
+                },
+            )
+    return report
+
+
+def release_fixture_hold(engine: Engine) -> bool:
+    """Undo ``--hold``: back to the seeded state (disabled, pending, no review dates)."""
+    _fixture_env_check()
+    with engine.begin() as conn:
+        done = conn.execute(
+            text(
+                "UPDATE public.sources SET enabled = false, owner_decision = 'pending', "
+                "terms_reviewed_on = NULL, owner_decision_on = NULL, next_run_at = NULL, "
+                "owner_decision_note = substr(owner_decision_note, :n) "
+                "WHERE key = :k AND starts_with(owner_decision_note, :p) RETURNING key"
+            ),
+            {"n": len(HOLD_PREFIX) + 1, "k": FIXTURE_SOURCE_KEY, "p": HOLD_PREFIX},
+        ).first()
+    return done is not None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -187,15 +339,35 @@ def main(argv: list[str] | None = None) -> int:
     gk.add_argument("action", choices=["rotate", "retire"])
     gk.add_argument("--key-id", type=int)
     sub.add_parser("seal-keygen")
+    fx = sub.add_parser("ingest-fixtures")
+    fx.add_argument("--fixtures-dir", type=Path, default=_DEFAULT_FIXTURES)
+    mode = fx.add_mutually_exclusive_group()
+    mode.add_argument("--hold", action="store_true", help="keep fixture jobs visible locally")
+    mode.add_argument("--release", action="store_true", help="undo --hold, ingest nothing")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "seal-keygen":
             public, private = generate_keypair()
             sys.stdout.write(f"EMAIL_SEAL_PUBLIC_KEY={public}\nEMAIL_SEAL_PRIVATE_KEY={private}\n")
             return 0
+        if args.cmd == "ingest-fixtures":
+            _fixture_env_check()
         engine = _engine()
         try:
-            if args.cmd == "create-invite":
+            if args.cmd == "ingest-fixtures" and args.release:
+                released = release_fixture_hold(engine)
+                sys.stdout.write("hold released\n" if released else "no hold to release\n")
+            elif args.cmd == "ingest-fixtures":
+                report = ingest_fixtures(engine, fixtures_dir=args.fixtures_dir, hold=args.hold)
+                if report is None:
+                    raise CliError("jobicy source was not claimed (leased or missing)")
+                sys.stdout.write(
+                    f"ingest-fixtures: status={report.status} outcome={report.outcome} "
+                    f"fetched={report.fetched} upserted={report.upserted} "
+                    f"unchanged={report.unchanged} quarantined={report.quarantined} "
+                    f"closed={report.closed}\n"
+                )
+            elif args.cmd == "create-invite":
                 code = create_invite(engine, email=args.email, days=args.days, pepper=_pepper())
                 sys.stdout.write(f"invite code (shown once): {code}\n")
             elif args.cmd == "create-admin":

@@ -61,3 +61,51 @@ test('fact decoder: required fields, source, unknown source is least trusted', (
   assert.throws(() => decodeFact('experiences', { id: 'f1', title: 'x', company: 'y', start_date: '01/02/2020' }))
   assert.equal(decodeFacts('skills', [{ id: 's1', source: 'user_entered', name: 'Go', years: '2.5' }])[0]?.values.years, 2.5)
 })
+
+test('profile and facts: bodies as backend/app/profile/service.py returns them', () => {
+  const p = decodeProfile({
+    preferences: {
+      display_name: null,
+      headline: null,
+      seniority: null,
+      role_preferences: [],
+      work_arrangements: [],
+      salary_currency: null,
+      salary_min: null,
+      salary_max: null,
+      salary_period: null,
+      target_countries: [],
+      relocation: null,
+      sponsorship_needed: null,
+      languages: [],
+      current_country: null,
+    },
+    counts: { skills: 0, experiences: 0, educations: 0, projects: 0, credentials: 0, links: 0 },
+    completeness: { missing: [{ field: 'skills', impact: 'Skill fit cannot be scored, so the fit score uses fewer components.' }] },
+    profile_revision: 0,
+  })
+  assert.equal(p.counts.educations, 0)
+  assert.equal(p.profileRevision, 0)
+  // Fact out models carry created_at/updated_at (ignored) and a numeric(4,1) decimal string.
+  const skill = decodeFact('skills', {
+    id: '3f1c2d9e-0000-4000-8000-0000000000aa',
+    source: 'user_entered',
+    created_at: '2026-10-12T08:00:00.123456+00:00',
+    updated_at: '2026-10-12T08:00:00.123456+00:00',
+    name: 'Python',
+    level: null,
+    years: '4.0',
+  })
+  assert.equal(skill.values.years, 4)
+  const project = decodeFact('projects', {
+    id: '3f1c2d9e-0000-4000-8000-0000000000ab',
+    source: 'user_entered',
+    created_at: '2026-10-12T08:00:00+00:00',
+    updated_at: '2026-10-12T08:00:00+00:00',
+    name: 'Site',
+    description: null,
+    url: null,
+    skills: [],
+  })
+  assert.deepEqual(project.values.skills, [])
+})

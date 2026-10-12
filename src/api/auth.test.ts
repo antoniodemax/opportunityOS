@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { decodeLoginResponse, decodeSession, login, register, verifyEmail } from './auth.ts'
+import { decodeCurrentPolicies, decodeLoginResponse, decodeSession, login, register, verifyEmail } from './auth.ts'
 import { createApiClient } from './client.ts'
 
 const CSRF = 'csrf_token_value_0123456789'
@@ -75,4 +75,53 @@ test('login returns the session; the caller hands the CSRF token to memory', asy
   const session = await login(client, 'a@example.com', 'secret-password')
   client.setCsrfToken(session.csrfToken)
   assert.equal(client.hasCsrfToken(), true)
+})
+
+// Verbatim shape of backend/app/identity/api.py policies_current (PoliciesOut / PolicyOut):
+// FastAPI serializes the timestamptz `effective_at` with a +00:00 offset.
+const POLICIES_BODY = {
+  policies: [
+    { kind: 'privacy', version: '1', effective_at: '2026-10-01T00:00:00+00:00' },
+    { kind: 'terms', version: '1', effective_at: '2026-10-01T00:00:00+00:00' },
+  ],
+}
+
+test('current policies decoder follows the backend list shape (EP-PRIV-01)', () => {
+  assert.deepEqual(decodeCurrentPolicies(POLICIES_BODY), {
+    terms: { version: '1', effectiveAt: '2026-10-01T00:00:00+00:00', url: null },
+    privacy: { version: '1', effectiveAt: '2026-10-01T00:00:00+00:00', url: null },
+  })
+  const withUrl = decodeCurrentPolicies({
+    policies: [
+      { kind: 'terms', version: '2', effective_at: '2026-11-01T00:00:00Z', url: '/legal/terms-v2' },
+      { kind: 'privacy', version: '1', effective_at: '2026-10-01T00:00:00Z' },
+      { kind: 'cookies', version: '1', effective_at: '2026-10-01T00:00:00Z' },
+    ],
+  })
+  assert.equal(withUrl.terms.url, '/legal/terms-v2')
+})
+
+test('current policies decoder rejects missing, duplicate or malformed documents', () => {
+  const doc = (kind: string, version = '1') => ({ kind, version, effective_at: '2026-10-01T00:00:00+00:00' })
+  const bad: unknown[] = [
+    null,
+    {},
+    { terms: { version: '1' }, privacy: { version: '1' } },
+    { policies: [doc('terms')] },
+    { policies: [doc('terms'), doc('privacy'), doc('terms', '2')] },
+    { policies: [doc('terms', 'bad version'), doc('privacy')] },
+    { policies: [{ kind: 'terms', version: '1' }, doc('privacy')] },
+  ]
+  for (const body of bad) assert.throws(() => decodeCurrentPolicies(body), JSON.stringify(body))
+})
+
+test('the login decoder reads the full backend SessionOut body', () => {
+  const s = decodeLoginResponse({
+    user: { ...USER, email_verified: false },
+    csrf_token: 'a'.repeat(64),
+    email_verified: false,
+    policy_acceptance_required: false,
+  })
+  assert.equal(s.user.emailVerified, false)
+  assert.equal(s.csrfToken, 'a'.repeat(64))
 })
