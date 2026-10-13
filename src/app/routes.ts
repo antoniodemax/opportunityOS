@@ -14,6 +14,7 @@ export type RouteId =
   | 'verify-email'
   | 'forgot-password'
   | 'reset-password'
+  | 'deletion-status'
   | 'job-detail'
   | 'policy'
   | 'system'
@@ -43,6 +44,8 @@ export const ROUTES: readonly RouteDef[] = [
   { id: 'verify-email', path: '/verify-email', title: 'Verify email', nav: null },
   { id: 'forgot-password', path: '/forgot-password', title: 'Forgot password', nav: null },
   { id: 'reset-password', path: '/reset-password', title: 'Reset password', nav: null },
+  // Public landing page of the emailed link /deletion-status#token=... (EP-PRIV-05).
+  { id: 'deletion-status', path: '/deletion-status', title: 'Account deletion status', nav: null },
   // One URL-safe id segment (UUIDs in practice); anything else is not found.
   { id: 'job-detail', path: '/opportunities/:id', title: 'Job', nav: null, pattern: /^\/opportunities\/([A-Za-z0-9_-]{1,64})$/ },
   // Public policy documents (EP-PRIV-01 urls); kind and version are closed patterns.

@@ -77,3 +77,13 @@ test('policy document pages: /policies/<terms|privacy>/<version> only', () => {
     assert.equal(policyFromPath(bad), null, bad)
   }
 })
+
+test('deletion status page (emailed link /deletion-status#token=...) is a public, non-nav route', () => {
+  const route = matchRoute('/deletion-status')
+  assert.equal(route.id, 'deletion-status')
+  assert.equal(route.nav, null)
+  assert.equal(matchRoute('/deletion-status/').id, 'deletion-status')
+  // The token never travels in the path: a path segment after it is not a route.
+  assert.equal(matchRoute('/deletion-status/abc').id, 'not-found')
+  assert.equal(documentTitle(route), 'Account deletion status · Opportunity OS')
+})

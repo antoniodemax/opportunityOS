@@ -34,15 +34,6 @@ export function currentPathAndSearch(): string {
   return window.location.pathname + window.location.search
 }
 
-/**
- * Remove the fragment (which may hold a one-time token) from the address bar AND the current
- * history entry. replaceState, not pushState: the token must not remain reachable via Back.
- */
-export function clearFragmentFromUrl(): void {
-  if (window.location.hash === '') return
-  window.history.replaceState(null, '', window.location.pathname + window.location.search)
-}
-
 export function navigate(to: string, { replace = false }: { replace?: boolean } = {}): void {
   const target = toInternalPath(to)
   if (target === null) throw new TypeError('navigate() accepts app-relative paths only')

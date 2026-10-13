@@ -2,7 +2,8 @@
 // `/reset-password#token=...`; API_SPEC 3 behavior notes). Browsers never send the fragment to
 // a server or in Referer. The page reads it once, clears it from the address bar and history
 // entry (history.replaceState), keeps it in component memory only, and posts it in a JSON body.
-// Pure parsing lives here; the browser side is clearFragmentFromUrl() in app/navigation.ts.
+// Parsing and clearing live here (history injected, so node tests cover them); the React side
+// is features/auth/useFragmentToken.ts.
 
 // Server tokens are secrets.token_urlsafe(32) (43 chars); accept a bounded url-safe range.
 const TOKEN = /^[A-Za-z0-9_-]{16,512}$/
@@ -25,4 +26,31 @@ export function readFragmentToken(hash: string): string | null {
   if (all.length !== 1) return null
   const token = all[0] ?? ''
   return TOKEN.test(token) ? token : null
+}
+
+export interface FragmentLocation {
+  readonly hash: string
+  readonly pathname: string
+  readonly search: string
+}
+
+export interface FragmentHistory {
+  replaceState(data: null, unused: string, url: string): void
+}
+
+/**
+ * Remove the fragment from the address bar AND the current history entry. replaceState, not
+ * a push: the token must not remain reachable via Back. Parameters are `window.location` and
+ * `window.history` in the browser (injected so node tests can check the exact call).
+ */
+export function stripFragment(location: FragmentLocation, history: FragmentHistory): void {
+  if (location.hash === '') return
+  history.replaceState(null, '', location.pathname + location.search)
+}
+
+/** Read `#token=` once and clear the fragment (also when the token is malformed). */
+export function consumeFragmentToken(location: FragmentLocation, history: FragmentHistory): string | null {
+  const token = readFragmentToken(location.hash)
+  stripFragment(location, history)
+  return token
 }

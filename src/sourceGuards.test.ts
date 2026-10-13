@@ -93,6 +93,10 @@ const NON_VIEW_RESOURCE_READERS: Record<string, string> = {
   'features/jobs/ReportDialog.tsx': 'report mutation only',
   'features/jobs/useJobList.ts': 'resource hook; OpportunitiesPage renders it through <DataView>',
   'features/profile/PreferencesForm.tsx': 'form: mutation only; its data comes from ProfilePage <DataView>',
+  // P1-T25
+  'features/privacy/ExportPanel.tsx': 'export download: one GET on click with its own pending/success/error (request id) states',
+  'features/privacy/DeletionPanel.tsx': 'deletion form: mutation only, loads no data',
+  'features/privacy/DeletionStatusPage.tsx': 'one POST with its own pending/result/error states (like VerifyEmailPage)',
 }
 
 test('every data view goes through <DataView> (FR-UX-2)', () => {
@@ -211,4 +215,45 @@ test('negative control: the job-string guard fires on a bare child', () => {
   assert.match('<p>{job.locations.join(", ")}</p>', re)
   assert.doesNotMatch('<SafeText text={job.title} />', re)
   assert.doesNotMatch('{job.locations.length > 0 && <x />}', re)
+})
+
+// ---- P1-T25 guards -------------------------------------------------------------------------
+
+test('the deletion-status token is sent only in a JSON body (EP-PRIV-05, SECURITY F-13)', () => {
+  const privacy = read('api/privacy.ts')
+  assert.match(privacy, /'\/me\/deletion-status', \{\s*body: \{ token \}/)
+  assert.doesNotMatch(privacy, /apiPath`[^`]*\$\{token\}/)
+  assert.doesNotMatch(privacy, /deletion-status[^'"`]*[?#]/, 'no query or fragment on the API path')
+  assert.doesNotMatch(privacy, /\.get\(\s*['"`]\/me\/deletion-status/, 'never a GET')
+})
+
+test('the deletion-status page reads the token only through useFragmentToken and never logs or routes it', () => {
+  const page = stripComments(read('features/privacy/DeletionStatusPage.tsx'))
+  assert.match(page, /useFragmentToken\(\)/)
+  assert.doesNotMatch(page, /location\.hash|location\.href|URLSearchParams/)
+  assert.doesNotMatch(page, /console\./)
+  assert.doesNotMatch(page, /navigate\([^)]*token|to=\{[^}]*token/)
+  // The hook clears the fragment with replaceState (never pushState) before anything else runs.
+  const hook = stripComments(read('features/auth/useFragmentToken.ts'))
+  assert.match(hook, /consumeFragmentToken\(window\.location, window\.history\)/)
+  const lib = stripComments(read('lib/fragmentToken.ts'))
+  assert.match(lib, /replaceState\(/)
+  assert.doesNotMatch(lib, /pushState\(/)
+})
+
+const TOKEN_OR_PII_HANDLERS = new Set(['api/privacy.ts', 'lib/fragmentToken.ts', 'features/auth/useFragmentToken.ts', 'lib/download.ts'])
+
+test('no console output in privacy features or token/download helpers (no tokens or personal data in logs)', () => {
+  const checked = sources.filter((s) => s.path.startsWith('features/privacy/') || TOKEN_OR_PII_HANDLERS.has(s.path))
+  assert.equal(checked.filter((s) => TOKEN_OR_PII_HANDLERS.has(s.path)).length, TOKEN_OR_PII_HANDLERS.size, 'every listed helper exists')
+  for (const { path, text } of checked) {
+    assert.doesNotMatch(stripComments(text), /\bconsole\./, path)
+  }
+})
+
+test('the export download uses an object URL that is revoked, and no web storage', () => {
+  const download = stripComments(read('lib/download.ts'))
+  assert.match(download, /URL\.createObjectURL\(/)
+  assert.match(download, /URL\.revokeObjectURL\(/)
+  assert.equal(storageViolation(download), null)
 })

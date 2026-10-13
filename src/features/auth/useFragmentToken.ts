@@ -2,8 +2,7 @@
 // and the current history entry. The token lives only in this component's memory afterwards
 // (never in storage, never in a URL the app requests). Browser-only.
 import { useEffect, useRef, useState } from 'react'
-import { clearFragmentFromUrl } from '../../app/navigation.ts'
-import { readFragmentToken } from '../../lib/fragmentToken.ts'
+import { consumeFragmentToken } from '../../lib/fragmentToken.ts'
 
 export type FragmentToken = { readonly status: 'reading' } | { readonly status: 'missing' } | { readonly status: 'present'; readonly token: string }
 
@@ -15,8 +14,7 @@ export function useFragmentToken(): FragmentToken {
   useEffect(() => {
     if (read.current) return
     read.current = true
-    const token = readFragmentToken(window.location.hash)
-    clearFragmentFromUrl()
+    const token = consumeFragmentToken(window.location, window.history)
     setState(token === null ? { status: 'missing' } : { status: 'present', token })
   }, [])
   return state

@@ -49,19 +49,22 @@ export function VerifyEmailPage() {
         {fragment.status === 'reading' || (fragment.status === 'present' && submit.pending) ? (
           <LoadingState label="verifying your email" />
         ) : null}
-        {verified && (
-          <FormNotice>
-            Your email is verified. For your security every session was signed out;{' '}
-            <Link to="/sign-in" className="text-signal underline underline-offset-2">
-              sign in again
-            </Link>
-            .
-          </FormNotice>
-        )}
-        {fragment.status === 'missing' && (
-          <p className="text-ink">This verification link is incomplete. Open the link from the email again, or request a new one.</p>
-        )}
-        {invalidLink && <p className="text-ink">This verification link is invalid, has expired or was already used. Request a new one below.</p>}
+        {/* Always mounted, so screen readers announce the outcome when it appears. */}
+        <div aria-live="polite" className="space-y-6 empty:hidden">
+          {verified && (
+            <FormNotice>
+              Your email is verified. For your security every session was signed out;{' '}
+              <Link to="/sign-in" className="text-signal underline underline-offset-2">
+                sign in again
+              </Link>
+              .
+            </FormNotice>
+          )}
+          {fragment.status === 'missing' && (
+            <p className="text-ink">This verification link is incomplete. Open the link from the email again, or request a new one.</p>
+          )}
+          {invalidLink && <p className="text-ink">This verification link is invalid, has expired or was already used. Request a new one below.</p>}
+        </div>
         {submit.error !== null && !invalidLink && (
           <div className="space-y-3">
             <FormError error={submit.error} />

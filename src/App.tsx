@@ -14,6 +14,7 @@ import { VerifyEmailPage } from './features/auth/VerifyEmailPage.tsx'
 import { BriefingPage } from './features/briefing/BriefingPage.tsx'
 import { JobDetailPage } from './features/jobs/JobDetailPage.tsx'
 import { OpportunitiesPage } from './features/jobs/OpportunitiesPage.tsx'
+import { DeletionStatusPage } from './features/privacy/DeletionStatusPage.tsx'
 import { PrivacyPage } from './features/privacy/PrivacyPage.tsx'
 import { ProfilePage } from './features/profile/ProfilePage.tsx'
 import { FeaturesProvider } from './features/system/FeaturesProvider.tsx'
@@ -32,6 +33,7 @@ const PAGES: Record<RouteId, () => ReactNode> = {
   'verify-email': () => <VerifyEmailPage />,
   'forgot-password': () => <ForgotPasswordPage />,
   'reset-password': () => <ResetPasswordPage />,
+  'deletion-status': () => <DeletionStatusPage />,
   'job-detail': () => <JobDetailPage />,
   policy: () => <PolicyPage />,
   // Dev-only reference page: in production builds DEV is the constant false, so this branch
