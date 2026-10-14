@@ -5,6 +5,7 @@ import { ApiError } from '../../api/errors.ts'
 import {
   apiFieldErrors,
   checkEmailCopy,
+  verificationEmailCopy,
   emailError,
   passwordError,
   passwordRules,
@@ -81,10 +82,26 @@ test('check-email copy never confirms that an account exists and reflects email 
   for (const kind of ['register', 'resend', 'forgot'] as const) {
     for (const configured of [true, false, null]) {
       const copy = checkEmailCopy(kind, configured)
-      assert.match(copy, /^If /)
+      if (configured === false) {
+        // EMAIL_ADAPTER=disabled: never claim a message was sent (API_SPEC EP-META-01).
+        assert.doesNotMatch(copy, /we sent|we emailed|was sent to/i)
+        assert.match(copy, /unavailable in this environment/)
+      } else {
+        assert.match(copy, /^If /)
+      }
       assert.doesNotMatch(copy, /account (was|has been) created|we found|no account/i)
     }
   }
-  assert.match(checkEmailCopy('register', false), /not configured/)
+  assert.match(checkEmailCopy('register', false), /no message (is|was) sent/i)
   assert.match(checkEmailCopy('register', null), /could not check/)
+})
+
+test('verification-required copy follows email availability (never claims sending when disabled)', () => {
+  assert.match(verificationEmailCopy('available'), /^We sent a verification link/)
+  const off = verificationEmailCopy('unavailable')
+  assert.doesNotMatch(off, /we sent/i)
+  assert.match(off, /unavailable in this environment/)
+  const unknown = verificationEmailCopy('unknown')
+  assert.doesNotMatch(unknown, /^We sent/)
+  assert.match(unknown, /may not arrive/)
 })

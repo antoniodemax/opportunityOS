@@ -6,9 +6,12 @@ import { LoadingState } from '../../components/state/LoadingState.tsx'
 import { Button } from '../../components/ui/Button.tsx'
 import { Panel } from '../../components/ui/Panel.tsx'
 import { signInHref } from '../../lib/nextPath.ts'
+import { emailAvailability } from '../../api/meta.ts'
+import { useFeatures } from '../system/featuresContext.ts'
 import { PolicyGate } from './PolicyGate.tsx'
 import { ResendVerificationForm } from './ResendVerificationForm.tsx'
 import { useSession } from './sessionContext.ts'
+import { verificationEmailCopy } from './validation.ts'
 
 /**
  * UX gate for `verified` pages (API_SPEC 2): signed in, email verified, current policies
@@ -17,6 +20,7 @@ import { useSession } from './sessionContext.ts'
  */
 export function RequireVerified({ children }: { readonly children: ReactNode }) {
   const { state, refresh } = useSession()
+  const features = useFeatures()
 
   switch (state.status) {
     case 'checking':
@@ -50,10 +54,7 @@ export function RequireVerified({ children }: { readonly children: ReactNode }) 
         return (
           <Panel label="Verification required" heading="Verify your email to continue">
             <div className="max-w-md space-y-4 text-sm">
-              <p className="text-ink-muted">
-                We sent a verification link to the address you registered with. Open it, then sign in again (verifying signs
-                out every session).
-              </p>
+              <p className="text-ink-muted">{verificationEmailCopy(emailAvailability(features.state))}</p>
               <ResendVerificationForm initialEmail={user.email} />
               <Button variant="quiet" onClick={refresh}>
                 I have verified, check again

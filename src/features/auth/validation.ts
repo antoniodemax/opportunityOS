@@ -2,6 +2,7 @@
 // re-validates everything (API_SPEC 3) and its 422 details are merged in by apiFieldErrors.
 // Pure; unit-tested in validation.test.ts.
 import type { ApiError } from '../../api/errors.ts'
+import type { EmailAvailability } from '../../api/meta.ts'
 import type { RegistrationMode } from '../../api/meta.ts'
 
 export const PASSWORD_MIN = 12
@@ -116,10 +117,22 @@ export function checkEmailCopy(kind: 'register' | 'resend' | 'forgot', emailConf
       ? 'If an account exists for this email, we sent a link to reset the password.'
       : 'If this email can be registered, we sent a message with a link to verify it.'
   if (emailConfigured === false) {
-    return `${what} This server reports that email delivery is not configured, so no message will arrive. Ask the operator for help.`
+    // Do not open with "we sent": with email disabled nothing is ever sent (API_SPEC EP-META-01).
+    return 'Email is unavailable in this environment, so no message is sent and none will arrive. Ask the operator for help.'
   }
   if (emailConfigured === null) {
     return `${what} We could not check whether this server can send email, so the message may not arrive.`
   }
   return `${what} The link expires; check your spam folder if it does not arrive.`
+}
+
+/** Copy on the "verify your email" gate (RequireVerified), by email availability. */
+export function verificationEmailCopy(email: EmailAvailability): string {
+  if (email === 'available') {
+    return 'We sent a verification link to the address you registered with. Open it, then sign in again (verifying signs out every session).'
+  }
+  if (email === 'unavailable') {
+    return 'Email is unavailable in this environment, so no verification link is sent and this account cannot be verified here. Ask the operator for help.'
+  }
+  return 'A verification link is sent to the address you registered with, but we could not check whether this server can send email, so it may not arrive. If it does, open it, then sign in again.'
 }

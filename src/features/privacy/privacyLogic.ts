@@ -1,6 +1,7 @@
 // Privacy page logic (FR-PRIV-1..3 UI). Pure; unit-tested in privacyLogic.test.ts.
 import type { DeletionStatus } from '../../api/privacy.ts'
 import type { ApiError } from '../../api/errors.ts'
+import type { EmailAvailability } from '../../api/meta.ts'
 import { needsReauth } from '../auth/reauth.ts'
 
 export const DELETE_CONFIRMATION = 'DELETE'
@@ -120,4 +121,27 @@ export type StatusCheckOutcome =
 export function statusAfterCheck(previous: DeletionStatus | null, outcome: StatusCheckOutcome): DeletionStatus | null {
   if (outcome.ok) return outcome.status
   return statusLinkErrorKind(outcome.error) === 'invalid_link' ? null : previous
+}
+
+/** The deletion status-link sentence, before (panel) and after (confirmation) the request. */
+export function deletionEmailCopy(email: EmailAvailability, when: 'before' | 'after'): string {
+  if (email === 'available') {
+    return when === 'before'
+      ? 'We email you a private link to check the status, because you will no longer be able to sign in.'
+      : 'We emailed a private link to check the status of the request. Keep that email: you can no longer sign in, so the link is the only way to see the status.'
+  }
+  if (email === 'unavailable') {
+    return when === 'before'
+      ? 'Email is unavailable in this environment, so no status link will be sent and you will not be able to follow the request after you are signed out.'
+      : 'Email is unavailable in this environment, so no status link was sent. You can no longer sign in, so the status of this request cannot be checked from the app.'
+  }
+  return when === 'before'
+    ? 'A private status link is emailed to you, but we could not check whether this server can send email, so it may not arrive.'
+    : 'A private status link is emailed to you, but we could not check whether this server can send email, so it may not arrive. You can no longer sign in, so that link is the only way to see the status.'
+}
+
+export function deletionAlreadyRequestedCopy(email: EmailAvailability): string {
+  return email === 'available'
+    ? 'A deletion request already exists for this account. Use the status link from the email to follow it.'
+    : 'A deletion request already exists for this account.'
 }

@@ -7,6 +7,8 @@ import {
   deletionConfirmed,
   deletionErrorKind,
   deletionStatusCopy,
+  deletionEmailCopy,
+  deletionAlreadyRequestedCopy,
   exportErrorKind,
   exportFileName,
   formatDateTime,
@@ -88,4 +90,19 @@ test('status after a check: success replaces, an invalid link clears, other erro
   assert.equal(statusAfterCheck('queued', { ok: false, error: err(422, 'VALIDATION_ERROR') }), null)
   assert.equal(statusAfterCheck('queued', { ok: false, error: err(0, 'NETWORK_ERROR') }), 'queued')
   assert.equal(statusAfterCheck('queued', { ok: false, error: err(429, 'RATE_LIMITED') }), 'queued')
+})
+
+test('deletion status-link copy follows email availability, before and after the request', () => {
+  assert.match(deletionEmailCopy('available', 'before'), /We email you a private link/)
+  assert.match(deletionEmailCopy('available', 'after'), /^We emailed a private link/)
+  for (const when of ['before', 'after'] as const) {
+    const off = deletionEmailCopy('unavailable', when)
+    assert.doesNotMatch(off, /we email/i, when)
+    assert.match(off, /unavailable in this environment/, when)
+    const unknown = deletionEmailCopy('unknown', when)
+    assert.doesNotMatch(unknown, /^We email/, when)
+    assert.match(unknown, /may not arrive/, when)
+  }
+  assert.match(deletionAlreadyRequestedCopy('available'), /status link from the email/)
+  assert.doesNotMatch(deletionAlreadyRequestedCopy('unavailable'), /from the email/)
 })

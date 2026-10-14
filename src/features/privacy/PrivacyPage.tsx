@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiClient } from '../../api/client.ts'
+import { emailAvailability } from '../../api/meta.ts'
 import { getPolicyAcceptances, type DeletionRequested, type PolicyAcceptance } from '../../api/privacy.ts'
 import { Link } from '../../app/Link.tsx'
 import { policyFromPath } from '../../app/routes.ts'
@@ -11,9 +12,10 @@ import { useResource } from '../../lib/useResource.ts'
 import { ReauthDialog } from '../auth/ReauthDialog.tsx'
 import { RequireVerified } from '../auth/RequireVerified.tsx'
 import { useSession } from '../auth/sessionContext.ts'
+import { useFeatures } from '../system/featuresContext.ts'
 import { DeletionPanel } from './DeletionPanel.tsx'
 import { ExportPanel } from './ExportPanel.tsx'
-import { formatDateTime, policyKindLabel, type OnReauthNeeded } from './privacyLogic.ts'
+import { deletionEmailCopy, formatDateTime, policyKindLabel, type OnReauthNeeded } from './privacyLogic.ts'
 
 export function PrivacyPage() {
   const { refresh } = useSession()
@@ -146,6 +148,7 @@ function AcceptanceList({ items }: { readonly items: readonly PolicyAcceptance[]
 /** Shown after EP-PRIV-04 succeeded: the session is gone, so this is a signed-out state. */
 function DeletionRequestedNotice({ deletion }: { readonly deletion: DeletionRequested }) {
   const heading = useRef<HTMLHeadingElement>(null)
+  const email = emailAvailability(useFeatures().state)
   useEffect(() => heading.current?.focus(), [])
   return (
     <section aria-labelledby="deletion-requested-heading" className="ticked max-w-2xl rounded-panel border border-line bg-surface p-5 sm:p-6">
@@ -166,10 +169,7 @@ function DeletionRequestedNotice({ deletion }: { readonly deletion: DeletionRequ
           You were signed out on every device, including this one. The account and its data will be deleted no earlier
           than <time dateTime={deletion.expectedBy} className="font-semibold text-ink">{formatDateTime(deletion.expectedBy)}</time>.
         </p>
-        <p>
-          We emailed a private link to check the status of the request. Keep that email: you can no longer sign in, so the
-          link is the only way to see the status.
-        </p>
+        <p>{deletionEmailCopy(email, 'after')}</p>
       </div>
       <p className="mt-5 text-sm">
         <Link to="/" className="text-signal underline underline-offset-2">

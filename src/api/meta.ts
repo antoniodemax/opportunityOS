@@ -5,6 +5,7 @@
 // The response is a UX hint, never an authorization decision: hiding the admin link or the
 // registration form changes nothing the server enforces.
 
+import type { ResourceState } from '../lib/viewState.ts'
 import type { ApiClient } from './client.ts'
 
 export type RegistrationMode = 'closed' | 'invite_only' | 'open'
@@ -127,4 +128,16 @@ export function capabilityNotices(features: MetaFeatures): CapabilityNotice[] {
     })
   }
   return notices
+}
+
+/**
+ * Whether email can reach the user, from the features report. Only an explicit
+ * `email: true` is "available"; loading or a failed check is "unknown" ("may not arrive"),
+ * never "sent". `false` means EMAIL_ADAPTER=disabled or unconfigured (API_SPEC EP-META-01).
+ */
+export type EmailAvailability = 'available' | 'unavailable' | 'unknown'
+
+export function emailAvailability(state: ResourceState<MetaFeatures>): EmailAvailability {
+  if (state.status !== 'success') return 'unknown'
+  return state.data.email ? 'available' : 'unavailable'
 }

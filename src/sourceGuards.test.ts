@@ -88,6 +88,7 @@ const NON_VIEW_RESOURCE_READERS: Record<string, string> = {
   'features/auth/VerifyEmailPage.tsx': 'one POST with its own pending/success/error states',
   'features/auth/ResendVerificationForm.tsx': 'form: mutation only, loads no data',
   'features/auth/ReauthDialog.tsx': 'form: mutation only, loads no data',
+  'features/auth/RequireVerified.tsx': 'reads the capability report only to adjust the verification copy (unknown = may not arrive)',
   'features/auth/CheckEmailPage.tsx': 'reads the capability report only to adjust copy; states loading and unknown in the copy',
   'features/jobs/JobStateActions.tsx': 'save/dismiss mutation only',
   'features/jobs/ReportDialog.tsx': 'report mutation only',
@@ -256,4 +257,15 @@ test('the export download uses an object URL that is revoked, and no web storage
   assert.match(download, /URL\.createObjectURL\(/)
   assert.match(download, /URL\.revokeObjectURL\(/)
   assert.equal(storageViolation(download), null)
+})
+
+// EMAIL_ADAPTER=disabled (API_SPEC EP-META-01): "we sent/emailed" copy lives only in pure copy
+// functions that branch on email availability; views never hard-code it.
+const SENT_CLAIM = /\bwe (?:sent|emailed|email you)\b/i
+
+test('views never hard-code an "email was sent" claim', () => {
+  for (const { path, text } of sources.filter((s) => s.path.endsWith('.tsx'))) {
+    assert.doesNotMatch(stripComments(text), SENT_CLAIM, path)
+  }
+  assert.match('<p>We sent a link</p>', SENT_CLAIM, 'negative control')
 })

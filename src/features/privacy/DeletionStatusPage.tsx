@@ -52,7 +52,7 @@ export function DeletionStatusPage() {
   return (
     <>
       <PageHeader index="00" kicker="Your data" title="Account deletion status">
-        The status of an account deletion request, from the private link we emailed when it was made.
+        The status of an account deletion request, looked up with its private status link.
       </PageHeader>
       <div className="max-w-xl space-y-6">
         {(fragment.status === 'reading' || (fragment.status === 'present' && submit.pending && status === null)) && (

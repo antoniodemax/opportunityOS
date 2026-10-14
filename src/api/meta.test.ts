@@ -74,3 +74,15 @@ test('getMetaFeatures calls GET /api/v1/meta/features through the client', async
   assert.deepEqual(urls, ['/api/v1/meta/features'])
   assert.equal(features.email, false)
 })
+
+test('email availability from the features resource: only an explicit true is "available"', async () => {
+  const { emailAvailability } = await import('./meta.ts')
+  const features = decodeMetaFeatures(OBSERVED_DEV_BODY)
+  assert.equal(emailAvailability({ status: 'success', data: { ...features, email: true }, receivedAt: 0 }), 'available')
+  assert.equal(emailAvailability({ status: 'success', data: { ...features, email: false }, receivedAt: 0 }), 'unavailable')
+  assert.equal(emailAvailability({ status: 'loading' }), 'unknown')
+  assert.equal(
+    emailAvailability({ status: 'error', error: new (await import('./errors.ts')).ApiError({ status: 0, code: 'NETWORK_ERROR', message: 'x', requestId: null }) }),
+    'unknown',
+  )
+})
