@@ -25,6 +25,7 @@ FROZEN: dict[str, str] = {
     "0005_sources_jobs.py": "e2b2d6d87c32c7899bf89d2b5f74f3a33f8b21e6f238e087872e3a3004a3169e",
     "0006_jobs_hardening.py": "245e1bef5ff7f4682d5061c987e88089c0495208b6d96699800b8b7087679843",
     "0007_privacy.py": "edc85a99066e7600215620c163c586621f4ae63ada6b0db0a8e09ca7586d2f01",
+    "0008_admin_ops.py": "e65384dc80124c968fb80413c8120bc5525be56e97e02180080098b1cd140d64",
 }
 
 
@@ -66,5 +67,5 @@ def test_check_detects_a_deleted_or_inserted_revision(tmp_path: Path) -> None:
     (copy / "0004_sneaky.py").write_text("# inserted between frozen revisions\n")
     assert frozen_violations(copy, FROZEN) == [
         "0004_profile.py: frozen revision is missing (never delete or rename one)",
-        "0004_sneaky.py: unfrozen revision older than 0007_privacy.py",
+        "0004_sneaky.py: unfrozen revision older than 0008_admin_ops.py",
     ]
