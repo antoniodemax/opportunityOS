@@ -1,0 +1,71 @@
+# DISABLED staging deploy skeleton (P1-T29). GitHub only runs *.yml/*.yaml files, so this file
+# never runs as committed. To enable it, the owner must first grant B-01 (host chosen) and B-02
+# (resources, pushes, branch protection), fill in the provider-specific steps, store the secrets
+# in the GitHub environment `staging`, and rename the file to deploy-staging.yml in a reviewed PR.
+#
+# It references secrets by NAME only. It never runs on push: manual workflow_dispatch only.
+# Until the provider steps exist the deploy job FAILS on purpose (BLOCKED-ON-OWNER).
+#
+# REQUIRED before enabling (review L4), each in the same reviewed PR:
+#  1. Validate the `sha` input before any checkout or build: it must match ^[0-9a-f]{40}$, be
+#     an ancestor of origin/main (`git merge-base --is-ancestor "$SHA" origin/main` after a
+#     full fetch), and have green `ci` and `security` runs for exactly that SHA (gh api
+#     /repos/{owner}/{repo}/commits/$SHA/check-runs, all required checks success).
+#  2. The GitHub environment `staging` has required reviewers (the owner) and a deployment
+#     branch rule allowing only `main`; secrets live in that environment, not at repo level.
+#  3. The release step only runs `alembic upgrade head`. `gate-key rotate` and any other owner
+#     CLI command are NEVER run here (they print secrets); the owner runs them interactively.
+#  4. Pin every action by full commit SHA (as below) and keep `permissions: contents: read`.
+name: deploy-staging (disabled)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA to deploy (must be green on ci and security)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: local preflight (no network beyond checkout)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (same pin as ci.yml)
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0 (same pin as ci.yml)
+        with:
+          node-version: 22.22.2
+      - name: Staging preflight (templates, header parity, bootstrap SQL)
+        run: node scripts/staging-preflight.mjs
+      - name: Build the release image (not pushed)
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          docker build -t "opportunity-os-backend:${SHA}" backend
+          docker run --rm "opportunity-os-backend:${SHA}" python -c "import app"
+
+  deploy:
+    name: release, migrate, roll (BLOCKED until B-01/B-02)
+    needs: preflight
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 30
+    steps:
+      - name: Blocked
+        run: |
+          echo "BLOCKED-ON-OWNER: B-01 (host) and B-02 (resources) are not granted." >&2
+          echo "Fill in: push image <registry>/opportunity-os-backend:<sha>; run the release step" >&2
+          echo "(alembic upgrade head) with secrets.STAGING_MIGRATOR_DATABASE_URL only; roll api" >&2
+          echo "and worker to <sha>; see infra/staging/deploy.md." >&2
+          exit 1

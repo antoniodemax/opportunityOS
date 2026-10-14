@@ -226,6 +226,8 @@ jobs:
       - run: npm run build
       # P1-T26: production security headers as served by `vite preview` on dist/ (loopback).
       - run: npm run test:headers
+      # P1-T29: staging templates (env role split, edge headers == csp.ts, bootstrap SQL); local only.
+      - run: npm run test:staging
       - run: npm run size
 
   e2e:

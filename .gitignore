@@ -36,3 +36,6 @@ __pycache__
 .pytest_cache
 htmlcov
 .coverage
+
+# Database dumps (may contain personal data; keep outside the repo, see docs/runbooks/backup-note.md)
+*.dump
