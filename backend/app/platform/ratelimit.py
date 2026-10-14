@@ -37,6 +37,7 @@ SCOPES: Final = frozenset(
         "auth_verify_reset_global",
         "auth_login_global",
         "priv_deletion_status_ip",
+        "priv_deletion_status_global",
         "read",
         "write",
         "search",
@@ -69,6 +70,10 @@ LIMITS: Final = {
     "auth_login_global": Limit("auth_login_global", 300, 60),
     # EP-PRIV-05 (P1-T21): only when per-IP limits are on; else the 256-bit token suffices.
     "priv_deletion_status_ip": Limit("priv_deletion_status_ip", 10, 3600),
+    # EP-PRIV-05 when per-IP limits are OFF (RG5; scope added by migration 0009): one ceiling
+    # for every caller bounds the database work of well-formed lookups. The status page is
+    # opened rarely (a link in one email per deletion), so 60 per minute is ample.
+    "priv_deletion_status_global": Limit("priv_deletion_status_global", 60, 60),
 }
 
 _HIT = text(

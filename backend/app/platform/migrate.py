@@ -37,14 +37,26 @@ def expected_heads() -> frozenset[str]:
     return frozenset(ScriptDirectory.from_config(alembic_config()).get_heads())
 
 
+@lru_cache(maxsize=1)
+def known_revisions() -> frozenset[str]:
+    """Every revision id shipped in this image (heads and their ancestors)."""
+    script = ScriptDirectory.from_config(alembic_config())
+    return frozenset(rev.revision for rev in script.walk_revisions())
+
+
 def current_revisions(engine: Engine) -> frozenset[str]:
     with engine.connect() as conn, conn.begin():
         rows = conn.execute(text("SELECT version_num FROM public.alembic_version")).scalars()
         return frozenset(str(row) for row in rows)
 
 
-def database_ready(engine: Engine | None) -> bool:
+def database_ready(engine: Engine | None, *, allow_db_ahead: bool = False) -> bool:
     """True only if the database is reachable and exactly at the shipped head(s).
+
+    ``allow_db_ahead`` (``READYZ_ALLOW_DB_AHEAD``, opt-in, default off): after an image
+    rollback across a migration the database carries a revision this image does not know;
+    that case is then reported ready with a WARNING event ``readyz.db_ahead`` (the revision id
+    is not logged). An empty database or a KNOWN older revision is never ready.
 
     Never raises; failures are logged as an event plus exception class (no message text,
     no URL, no parameters).
@@ -58,6 +70,9 @@ def database_ready(engine: Engine | None) -> bool:
         log_event(logger, logging.WARNING, "readyz.database_unavailable", exc=exc)
         return False
     heads = expected_heads()
+    if allow_db_ahead and heads and current and not (current & known_revisions()):
+        log_event(logger, logging.WARNING, "readyz.db_ahead")
+        return True
     if not heads or current != heads:
         log_event(logger, logging.WARNING, "readyz.migrations_not_at_head")
         return False

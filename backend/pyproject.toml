@@ -64,6 +64,7 @@ markers = [
     "sec(id): canonical security test id (SECURITY.md 13/17), e.g. SEC-DB-10",
     "db: needs Postgres (TEST_ADMIN_URL); BLOCKED skip without it, FAIL with REQUIRE_DB_TESTS=1",
     "perf: local timing baseline (P1-T28); NOT RUN unless RUN_PERF=1, never a CI gate",
+    "req(key): PRD acceptance-criterion key (TEST_STRATEGY 3), e.g. FR-AUTH-1.3",
 ]
 
 [tool.coverage.run]

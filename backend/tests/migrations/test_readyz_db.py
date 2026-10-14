@@ -62,3 +62,50 @@ def test_readyz_not_ready_with_wrong_password(
     url = make_url(db_cluster.url("app_api", migrated_db)).set(password="wrong-pw-marker")
     status, body = _readyz(monkeypatch, url.render_as_string(False))
     assert (status, body) == (503, {"status": "not_ready"})
+
+
+# --- READYZ_ALLOW_DB_AHEAD (opt-in; rollback across a migration, infra/staging/rollback.md) ---
+
+
+def test_db_ahead_opt_in_reports_ready_with_a_warning(
+    db_cluster: DbCluster,
+    migrated_db: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    with connect(db_cluster, "app_migrator", migrated_db) as conn, conn.begin():
+        conn.exec_driver_sql("UPDATE alembic_version SET version_num = '9999_future'")
+    monkeypatch.setenv("READYZ_ALLOW_DB_AHEAD", "true")
+    with caplog.at_level(logging.WARNING, logger="app.platform.migrate"):
+        assert _readyz(monkeypatch, db_cluster.url("app_api", migrated_db)) == (
+            200,
+            {"status": "ok"},
+        )
+    events = [getattr(r, "event", "") for r in caplog.records]
+    assert "readyz.db_ahead" in events
+    assert "9999_future" not in caplog.text
+
+
+def test_db_ahead_opt_in_still_refuses_an_empty_database(
+    db_cluster: DbCluster, scratch_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("READYZ_ALLOW_DB_AHEAD", "true")
+    assert _readyz(monkeypatch, db_cluster.url("app_api", scratch_db))[0] == 503
+
+
+def test_db_ahead_opt_in_still_refuses_a_known_older_revision(
+    db_cluster: DbCluster, migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.platform.migrate import expected_heads
+
+    (head,) = expected_heads()
+    from alembic.script import ScriptDirectory
+
+    previous = ScriptDirectory.from_config(alembic_cfg(db_cluster, migrated_db)).get_revision(head)
+    assert previous is not None
+    assert isinstance(previous.down_revision, str)
+    command.downgrade(alembic_cfg(db_cluster, migrated_db), previous.down_revision)
+    monkeypatch.setenv("READYZ_ALLOW_DB_AHEAD", "true")
+    assert _readyz(monkeypatch, db_cluster.url("app_api", migrated_db))[0] == 503

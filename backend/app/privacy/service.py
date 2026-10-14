@@ -140,6 +140,8 @@ def request_deletion(rt: IdentityRuntime, ctx: RequestContext) -> datetime:
     return run_at
 
 
+DELETION_STATUS_GLOBAL: Final = "priv_deletion_status_global"
+
 _PUBLIC_STATUS: Final = {
     "queued": "queued",
     "purging": "purging",
@@ -150,13 +152,19 @@ _PUBLIC_STATUS: Final = {
 
 
 def deletion_status(rt: IdentityRuntime, request: Request, token: str) -> str:
-    """EP-PRIV-05: token only in the POST body; unknown, malformed or expired is 404."""
+    """EP-PRIV-05: token only in the POST body; unknown, malformed or expired is 404.
+
+    Per-IP limit when the client IP is trusted; otherwise (RG5) one global per-minute ceiling,
+    counted only for WELL-FORMED tokens (a malformed one is refused before any database work).
+    """
     ip = client_ip(rt, request)
     if ip:
         enforce_limits(rt, [("priv_deletion_status_ip", "ip", ip)])
     token_hash = parse_token(token)
     if token_hash is None:
         raise NotFound()
+    if not ip:
+        enforce_limits(rt, [(DELETION_STATUS_GLOBAL, "global", "deletion_status")])
     with transaction(rt.factory) as session:
         status = repo.deletion_status_lookup(session, token_hash)
     if status is None or status not in _PUBLIC_STATUS:

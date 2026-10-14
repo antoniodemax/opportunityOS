@@ -76,7 +76,7 @@ Limiter keys. All keys are HMAC-SHA256 with the S4 limiter pepper (never raw ema
 | R-WRITE | authenticated unsafe methods | 120 per user per minute |
 | R-SEARCH | `GET /jobs` | 60 per user per minute |
 | R-EXPORT | export | 3 per user per day |
-| R-AUTH (deletion status) | EP-PRIV-05 `POST /me/deletion-status` (scope `priv_deletion_status_ip`) | 10 per IP /64 per hour when IP limits are on; when they are off the endpoint is unthrottled and relies on the 256-bit token being unguessable |
+| R-AUTH (deletion status) | EP-PRIV-05 `POST /me/deletion-status` (scopes `priv_deletion_status_ip`, `priv_deletion_status_global`) | 10 per IP /64 per hour when IP limits are on; when they are off, one global ceiling of 60 per minute counted only for well-formed tokens (RG5, migration 0009; a malformed token is a 404 before any database work). The 256-bit token stays the protection against guessing; the ceiling bounds database work. Accepted risk (RG5 L2): while IP limits are off, any single client can exhaust the shared ceiling and make the status page answer `429` for everyone for up to a minute; this is a denial of a convenience page only (the deletion itself proceeds) and ends when `TRUSTED_PROXY_SECRET` enables per-IP limits |
 | R-ADMIN | `/admin/*` | 60 per admin per minute |
 | R-AI, R-UPLOAD | Phase 2 | set in Phase 2 |
 Values are configuration and revisited by load testing. Over limit returns `429 RATE_LIMITED` with `Retry-After`; unauthenticated lockout responses are identical for existing and unknown accounts. Argon2 hashing is capped by a global semaphore (2 to 4) and runs off the event loop (ARCHITECTURE 7.1), so a login flood degrades into `429`/`503`, not a stalled API.
@@ -132,7 +132,7 @@ Behavior notes
 ### 3.1 Meta endpoint
 | ID | Method and path | Policy | Rate | Response | FR |
 |---|---|---|---|---|---|
-| EP-META-01 | GET `/meta/features` | public | R-READ (IP) | `200 {registration_mode: "closed"|"invite_only"|"open", email: bool (true only when EMAIL_ADAPTER=smtp with SMTP_HOST and SMTP_FROM), admin_api: bool, ip_limits: bool (key omitted in production), ai: bool, sources: ["jobicy"], policy_versions: {terms, privacy}}` (`sources` = keys of register-enabled sources, `policy_versions` = current versions; with no readable database they are `[]` and `null`, so the shape stays constant); constant shape, no per-user data, `Cache-Control: no-store`. The SPA uses it to show or hide the registration form and invite field and the admin area; it is a UX hint, never an authorization decision | FR-AUTH-1, FR-UX-1 |
+| EP-META-01 | GET `/meta/features` | public | R-READ (IP) | `200 {registration_mode: "closed"|"invite_only"|"open", email: bool (true only when EMAIL_ADAPTER=smtp with SMTP_HOST and SMTP_FROM; false with `EMAIL_ADAPTER=disabled` (development/test/staging only, refused in production), where no email is ever delivered: registration, resend and forgot still answer `202`, but verification cannot complete, so the SPA must say that email is unavailable in this environment), admin_api: bool, ip_limits: bool (key omitted in production), ai: bool, sources: ["jobicy"], policy_versions: {terms, privacy}}` (`sources` = keys of register-enabled sources, `policy_versions` = current versions; with no readable database they are `[]` and `null`, so the shape stays constant); constant shape, no per-user data, `Cache-Control: no-store`. The SPA uses it to show or hide the registration form and invite field and the admin area; it is a UX hint, never an authorization decision | FR-AUTH-1, FR-UX-1 |
 
 ## 4. Account, policy and privacy endpoints (Phase 1)
 
@@ -208,7 +208,7 @@ Admin endpoints return no profile, resume, draft or job-state data of users. Eve
 | ID | Method and path | Policy | Notes | FR |
 |---|---|---|---|---|
 | EP-OPS-01 | GET `/healthz` | public | liveness, no dependencies, constant body | NFR-OPS-1 |
-| EP-OPS-02 | GET `/readyz` | public (no detail) or internal | DB reachable and migrations at head; body has only `ok`/`not_ready` | NFR-REL-5 |
+| EP-OPS-02 | GET `/readyz` | public (no detail) or internal | DB reachable and migrations at head; body has only `ok`/`not_ready`. Opt-in `READYZ_ALLOW_DB_AHEAD=true` (default false): a database revision unknown to the image (database ahead, after a rollback across a migration) is `ok` with a WARNING event `readyz.db_ahead`; empty or known-older databases stay `not_ready` | NFR-REL-5 |
 Health endpoints are exempt from the CSRF/session rules and are listed in the route-policy test as `public`.
 
 ## 8. Cross-cutting API behaviors

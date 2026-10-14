@@ -2,11 +2,13 @@
 
 Subcommands of ``python -m app.cli`` (registered by ``app.cli.build_parser``):
 
+    source status                                            # health, last run (EP-ADM-01)
     source enable|disable --source KEY --reason CODE        # kill switch (EP-ADM-03)
     source edit --source KEY [--allowed-hosts H,..] [--listing-hosts H,..] [--confirm TOKEN]
     report list [--status open|resolved|dismissed] [--limit N]                  (EP-ADM-05)
     report resolve --report ID --status resolved|dismissed --reason CODE       (EP-ADM-06)
     job takedown --job ID --reason CODE                                        (EP-ADM-07)
+    queue list [--status dead|queued|running] [--limit N]                      (EP-ADM-08)
     queue retry --job ID                                                       (EP-ADM-09)
     user suspend|unsuspend|revoke-sessions --email E                     (FR-ADM-2 equiv.)
     deletion cancel --request ID | deletion replay-ledger --file PATH        (6.3, runbook)
@@ -19,8 +21,15 @@ a non-interactive run without ``--yes`` is refused). Free-text reasons are refus
 is a code (``^[a-z][a-z0-9_]{0,63}$``) stored as the audit ``reason_code``. Output never
 contains a database URL, password, token hash or a user's note unescaped.
 
+The read-only commands (``source status``, ``queue list``, ``report list``) go through 0008/0009
+``cli_*`` read definers and are audited as admin reads (one ``admin.*_listed`` event with the
+row count); they need no confirmation. ``queue list`` never shows a payload, dedupe key or
+sealed secret (the definer cannot read them).
+
 Refuses to run when ``MIGRATOR_DATABASE_URL`` is absent or does not connect as
-``app_migrator``, and when ``DATABASE_URL`` is set (the API/worker runtime environment).
+``app_migrator``, when ``DATABASE_URL`` is set, and when ``APP_ENV`` is set to anything but
+``development`` or ``test`` (IMPLEMENTATION_PLAN P1-T22A: never in the API/worker runtime
+environment; an unknown value is refused too).
 """
 
 from __future__ import annotations
@@ -65,6 +74,8 @@ AUDIT_DETAILS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "admin.source_hosts_change_requested": frozenset({"source_id", "hash_prefix"}),
         "admin.source_hosts_changed": frozenset({"source_id", "hash_prefix"}),
         "admin.reports_listed": frozenset({"count"}),
+        "admin.sources_listed": frozenset({"count"}),
+        "admin.queue_listed": frozenset({"count"}),
         "admin.report_resolved": frozenset({"report_id", "from_status", "to_status"}),
         "admin.job_taken_down": frozenset({"job_id", "source_id", "to_status"}),
         "admin.queue_retried": frozenset(
@@ -81,7 +92,7 @@ AUDIT_DETAILS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     }
 )
 
-# 0008 definers, EXECUTE app_migrator only (asserted by the security tests and SEC-DB-09).
+# 0008/0009 definers, EXECUTE app_migrator only (asserted by the security tests and SEC-DB-09).
 CLI_DEFINERS: Final = (
     "public.cli_source_set_enabled(text, boolean)",
     "public.cli_source_set_hosts(text, text[], text[], text[], text[])",
@@ -94,6 +105,8 @@ CLI_DEFINERS: Final = (
     "public.cli_deletion_cancel(uuid)",
     "public.cli_deletion_replay(bytea, uuid)",
     "public.cli_deletion_present(bytea[])",
+    "public.cli_source_status()",  # 0009 (RG5)
+    "public.cli_queue_list(text, integer)",  # 0009 (RG5)
 )
 
 REASON_RE: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -106,6 +119,9 @@ MAX_HOSTS: Final = 20
 TOKEN_WINDOW_SECONDS: Final = 300  # a confirm token is valid for 5 to 10 minutes
 MAX_LEDGER_BYTES: Final = 64 * 1024 * 1024
 REPORT_STATUSES: Final = ("open", "resolved", "dismissed")
+QUEUE_STATUSES: Final = ("dead", "queued", "running")
+# APP_ENV values of the owner's machine; anything else (staging, production, unknown) refuses.
+OWNER_APP_ENVS: Final = frozenset({"", "development", "test"})
 
 
 # --- validation ---------------------------------------------------------------------------------
@@ -296,6 +312,76 @@ class ReplayReport:
             f"skipped_cancelled={self.skipped_cancelled} busy={self.busy} "
             f"mismatch={self.mismatch}"
         )
+
+
+@dataclass(frozen=True)
+class SourceStatusRow:
+    key: str
+    enabled: bool
+    owner_decision: str
+    last_success_at: datetime | None
+    last_error_at: datetime | None
+    consecutive_failures: int
+    run_status: str | None
+    run_outcome: str | None
+    run_started_at: datetime | None
+    run_finished_at: datetime | None
+    items_fetched: int | None
+    items_upserted: int | None
+    items_unchanged: int | None
+    items_quarantined: int | None
+
+
+@dataclass(frozen=True)
+class SourceStatusListing:
+    audit_id: uuid.UUID
+    rows: list[SourceStatusRow]
+
+
+@dataclass(frozen=True)
+class QueueRow:
+    job_id: uuid.UUID
+    job_type: str
+    status: str
+    attempts: int
+    max_attempts: int
+    last_error: str | None
+    run_at: datetime
+
+
+@dataclass(frozen=True)
+class QueueListing:
+    audit_id: uuid.UUID
+    rows: list[QueueRow]
+
+
+def _ts(value: datetime | None) -> str:
+    return "-" if value is None else value.isoformat()
+
+
+def format_source_status(row: SourceStatusRow) -> str:
+    if row.run_status is None:
+        run = "last_run=none"
+    else:
+        run = (
+            f"last_run={row.run_status}/{row.run_outcome or '-'} "
+            f"started={_ts(row.run_started_at)} finished={_ts(row.run_finished_at)} "
+            f"fetched={row.items_fetched} upserted={row.items_upserted} "
+            f"unchanged={row.items_unchanged} quarantined={row.items_quarantined}"
+        )
+    return (
+        f"{row.key} enabled={str(row.enabled).lower()} decision={row.owner_decision} "
+        f"last_success={_ts(row.last_success_at)} last_error={_ts(row.last_error_at)} "
+        f"failures={row.consecutive_failures} {run}"
+    )
+
+
+def format_queue_row(row: QueueRow) -> str:
+    return (
+        f"{row.job_id} type={row.job_type} status={row.status} "
+        f"attempts={row.attempts}/{row.max_attempts} last_error={row.last_error or '-'} "
+        f"run_at={row.run_at.isoformat()}"
+    )
 
 
 def _escape(value: str) -> str:
@@ -532,6 +618,57 @@ def report_list(engine: Engine, *, status: str, limit: int) -> ReportListing:
             details={"count": len(rows)},
         )
     return ReportListing(event, rows)
+
+
+def source_status(engine: Engine) -> SourceStatusListing:
+    """Read-only (FR-ADM-1.1, NFR-OPS-3): health and the newest run per source; audited."""
+    with engine.begin() as conn:
+        rows = [
+            SourceStatusRow(*r)
+            for r in conn.execute(
+                text(
+                    "SELECT key, enabled, owner_decision, last_success_at, last_error_at, "
+                    "consecutive_failures, run_status, run_outcome, run_started_at, "
+                    "run_finished_at, items_fetched, items_upserted, items_unchanged, "
+                    "items_quarantined FROM public.cli_source_status()"
+                )
+            )
+        ]
+        event = _audit(
+            conn,
+            "admin.sources_listed",
+            subject_type=None,
+            subject_id=None,
+            details={"count": len(rows)},
+        )
+    return SourceStatusListing(event, rows)
+
+
+def queue_list(engine: Engine, *, status: str, limit: int) -> QueueListing:
+    """Read-only (NFR-REL-3.2): jobs of one status, never payload or sealed secret; audited."""
+    if status not in QUEUE_STATUSES:
+        raise CliAdminError("--status must be dead, queued or running")
+    if not 1 <= limit <= 500:
+        raise CliAdminError("--limit must be 1..500")
+    with engine.begin() as conn:
+        rows = [
+            QueueRow(*r)
+            for r in conn.execute(
+                text(
+                    "SELECT job_id, job_type, status, attempts, max_attempts, last_error, run_at "
+                    "FROM public.cli_queue_list(:s, :n)"
+                ),
+                {"s": status, "n": limit},
+            )
+        ]
+        event = _audit(
+            conn,
+            "admin.queue_listed",
+            subject_type=None,
+            subject_id=None,
+            details={"count": len(rows)},
+        )
+    return QueueListing(event, rows)
 
 
 def report_resolve(
@@ -789,6 +926,7 @@ def register(sub: Any) -> None:
     yes.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
 
     src = sub.add_parser("source").add_subparsers(dest="action", required=True)
+    src.add_parser("status")
     for name in ("enable", "disable"):
         p = src.add_parser(name, parents=[yes])
         p.add_argument("--source", required=True)
@@ -814,6 +952,9 @@ def register(sub: Any) -> None:
     td.add_argument("--reason", required=True)
 
     queue = sub.add_parser("queue").add_subparsers(dest="action", required=True)
+    qlist = queue.add_parser("list")
+    qlist.add_argument("--status", default="dead", choices=QUEUE_STATUSES)
+    qlist.add_argument("--limit", type=int, default=50)
     retry = queue.add_parser("retry", parents=[yes])
     retry.add_argument("--job", required=True, type=uuid.UUID)
 
@@ -836,6 +977,11 @@ def host_list_arg(raw: str) -> list[str]:
 
 def preflight() -> str:
     """The migrator URL (never printed). Refuses the API/worker runtime environment."""
+    if os.environ.get("APP_ENV", "") not in OWNER_APP_ENVS:
+        raise CliAdminError(
+            "APP_ENV is set to a runtime or unknown environment: refusing to run (the owner "
+            "CLI runs on the owner's machine with APP_ENV unset, development or test)"
+        )
     if os.environ.get("DATABASE_URL"):
         raise CliAdminError(
             "DATABASE_URL is set: refusing to run inside the API/worker runtime environment "
@@ -866,7 +1012,7 @@ def confirm(target: str, yes: bool) -> None:
 def _target(args: argparse.Namespace) -> str | None:
     """The confirmation line, or None for read-only commands."""
     cmd, action = args.cmd, args.action
-    if cmd == "report" and action == "list":
+    if (cmd, action) in (("report", "list"), ("source", "status"), ("queue", "list")):
         return None
     if cmd == "source":
         if action == "edit":
@@ -889,6 +1035,18 @@ def _target(args: argparse.Namespace) -> str | None:
 def _dispatch(engine: Engine, args: argparse.Namespace) -> list[str]:
     cmd, action = args.cmd, args.action
     now = datetime.now().astimezone()
+    if cmd == "source" and action == "status":
+        sources = source_status(engine)
+        return [format_source_status(row) for row in sources.rows] + [
+            f"{len(sources.rows)} source(s)",
+            f"audit event: {sources.audit_id}",
+        ]
+    if cmd == "queue" and action == "list":
+        queued = queue_list(engine, status=args.status, limit=args.limit)
+        return [format_queue_row(row) for row in queued.rows] + [
+            f"{len(queued.rows)} job(s) with status {args.status}",
+            f"audit event: {queued.audit_id}",
+        ]
     if cmd == "source" and action in ("enable", "disable"):
         r = source_set_enabled(
             engine, key=args.source, enabled=action == "enable", reason=args.reason

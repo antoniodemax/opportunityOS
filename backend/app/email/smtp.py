@@ -1,8 +1,9 @@
 """SMTP adapter (Mailpit locally; the provider in staging/production).
 
 RG2 M6: ``starttls`` and ``implicit`` use ``ssl.create_default_context()`` (certificate and
-hostname verification on); ``none`` is plain SMTP and settings allow it only in
-development/test. Credentials, when configured, are sent only after TLS is up.
+hostname verification on) with a TLS 1.2 floor (RG5 review); ``none`` is plain SMTP and
+settings allow it only in development/test. Credentials, when configured, are sent only
+after TLS is up.
 """
 
 from __future__ import annotations
@@ -16,6 +17,13 @@ from app.email.port import EmailMessage
 
 SMTP_TIMEOUT_S = 10
 TlsMode = Literal["none", "starttls", "implicit"]
+
+
+def tls_context() -> ssl.SSLContext:
+    """Verifying client context (CERT_REQUIRED, hostname check) refusing TLS < 1.2."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
 
 
 class SmtpSender:
@@ -41,11 +49,11 @@ class SmtpSender:
     def _connect(self) -> smtplib.SMTP:
         if self.tls == "implicit":
             return smtplib.SMTP_SSL(
-                self.host, self.port, timeout=SMTP_TIMEOUT_S, context=ssl.create_default_context()
+                self.host, self.port, timeout=SMTP_TIMEOUT_S, context=tls_context()
             )
         smtp = smtplib.SMTP(self.host, self.port, timeout=SMTP_TIMEOUT_S)
         if self.tls == "starttls":
-            smtp.starttls(context=ssl.create_default_context())
+            smtp.starttls(context=tls_context())
         return smtp
 
     def send(self, message: EmailMessage) -> None:

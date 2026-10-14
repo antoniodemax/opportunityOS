@@ -94,6 +94,8 @@ EXPECTED_TABLES: dict[str, TablePrivileges] = {
     },
     "public.registration_invites": {
         "identity_owner": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
+        # 0009_rg5_fixes: users_scrub_invites (AFTER DELETE on users) runs as purge_owner
+        "purge_owner": frozenset({"DELETE"}),
     },
     "public.system_settings": {
         "app_api": frozenset({"SELECT"}),
@@ -189,7 +191,25 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
             "consecutive_deferrals",
         ),
     },
-    "public.source_runs": {"purge_owner": _cols("SELECT", "id", "status", "started_at")},
+    "public.source_runs": {
+        "purge_owner": _cols("SELECT", "id", "status", "started_at"),
+        # 0009_rg5_fixes: cli_source_status reads the newest run (no error_summary/failures)
+        "admin_owner": _cols(
+            "SELECT",
+            "id",
+            "source_id",
+            "started_at",
+            "finished_at",
+            "status",
+            "outcome",
+            "items_fetched",
+            "items_upserted",
+            "items_unchanged",
+            "items_quarantined",
+        ),
+    },
+    # 0009_rg5_fixes: the invite scrub trigger matches on the address only
+    "public.registration_invites": {"purge_owner": _cols("SELECT", "email_normalized")},
     "public.job_reports": {
         # 0008: + job_id, reason, note, created_at, resolved_at (admin_job_reports_v, takedown)
         "admin_owner": _cols(
@@ -218,6 +238,8 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
         "purge_owner": _cols("SELECT", "id", "type", "status", "payload", "finished_at")
         | _cols("UPDATE", "status", "sealed_secret", "finished_at"),
         "admin_owner": _cols("SELECT", "id", "type", "status", "attempts", "max_attempts")
+        # 0009_rg5_fixes: cli_queue_list (never payload, dedupe_key or sealed_secret)
+        | _cols("SELECT", "run_at", "last_error")
         | _cols("UPDATE", "status", "run_at", "attempts", "last_error")
         # 0008 (review L-2): a requeued dead job carries no stale lease or finish time
         | _cols("UPDATE", "finished_at", "locked_by", "locked_until", "claimed_at"),
@@ -367,6 +389,9 @@ EXPECTED_DEFINERS: dict[str, tuple[str, frozenset[str]]] = {
     },
     # 0008 (review L-5): the delete_account worker reads a request's status only
     "public.deletion_request_state(uuid)": ("purge_owner", frozenset({"app_worker"})),
+    # 0009_rg5_fixes: owner-CLI reads, EXECUTE app_migrator only
+    "public.cli_source_status()": ("admin_owner", frozenset({"app_migrator"})),
+    "public.cli_queue_list(text, integer)": ("admin_owner", frozenset({"app_migrator"})),
 }
 
 

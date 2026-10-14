@@ -122,8 +122,12 @@ def ienv(db: Db, monkeypatch: pytest.MonkeyPatch) -> Iterator[IdentityEnv]:
 Register = Callable[..., object]
 
 
-def register_and_verify(ienv: IdentityEnv, client: TestClient, email: str) -> None:
-    code = ienv.invite()
+def register_and_verify(
+    ienv: IdentityEnv, client: TestClient, email: str, *, bind_invite: bool = False
+) -> None:
+    """``bind_invite``: the invite is created for this email (``registration_invites``
+    then holds the address until the user is deleted, RG5)."""
+    code = ienv.invite(email if bind_invite else None)
     r = client.post(
         "/api/v1/auth/register",
         json={

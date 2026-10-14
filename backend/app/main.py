@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any, cast
 
 from fastapi import APIRouter, FastAPI, Request, Response
@@ -17,7 +18,7 @@ from app.platform.db import create_db_engine, session_factory
 from app.platform.errors import AppError, ErrorDetail, error_response
 from app.platform.logging import configure_logging
 from app.platform.middleware import RequestContextMiddleware
-from app.platform.migrate import ReadinessProbe
+from app.platform.migrate import ReadinessProbe, database_ready
 from app.platform.policies import Policy, policy
 from app.platform.security_headers import SecurityHeadersMiddleware
 from app.platform.settings import Settings, load_settings
@@ -177,7 +178,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             limiter=Limiter(settings.limiter_pepper.get_secret_value()),
             settings=settings,
         )
-    readiness = ReadinessProbe(engine)  # result cached for READINESS_TTL_S (1.5 s)
+    readiness = ReadinessProbe(  # result cached for READINESS_TTL_S (1.5 s)
+        engine,
+        check=partial(database_ready, allow_db_ahead=settings.readyz_allow_db_ahead),
+    )
 
     app.add_exception_handler(AppError, _app_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)

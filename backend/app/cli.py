@@ -8,6 +8,13 @@ release step: ``MIGRATOR_DATABASE_URL`` is required here and refused by the API/
     python -m app.cli ingest-fixtures [--hold | --release]     # DEV/TEST ONLY, no network
     python -m app.cli source|report|job|queue|user|deletion ... # admin ops (app.cli_admin)
 
+The DB commands (create-invite, create-admin, gate-key) refuse unless ``APP_ENV`` is unset,
+``development`` or ``test`` (``cli_admin.OWNER_APP_ENVS``) and refuse a set ``DATABASE_URL``
+(never the API/worker runtime, as ``cli_admin.preflight``); a
+database refusal is exit 2 with the driver error class only (never the statement, a value or
+the URL). ``ingest-fixtures`` keeps its own development/test-only rule; ``seal-keygen`` touches
+no database.
+
 FORCE RLS binds app_migrator too (spike M1.1 F2): user-owned writes set ``app.user_id`` to the
 row's user with ``set_config(..., true)`` inside the transaction. No HTTP route can create
 invites, admins or keys. Output never contains a database URL.
@@ -26,6 +33,7 @@ from pathlib import Path
 
 import httpx
 from sqlalchemy import Connection, Engine, create_engine, pool, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from app import cli_admin
@@ -37,10 +45,26 @@ from app.sources.ingest import Ingestor, PassReport
 from app.sources.safe_http import SafeHttpClient
 
 MAX_INVITE_DAYS = 30
+OWNER_DB_COMMANDS = frozenset({"create-invite", "create-admin", "gate-key"})
 
 
 class CliError(Exception):
     pass
+
+
+def _owner_env_check() -> None:
+    """Same rule as ``cli_admin.preflight`` (minus the URL-user check ``_engine`` leaves to the
+    database): never in the API/worker runtime environment."""
+    if os.environ.get("APP_ENV", "") not in cli_admin.OWNER_APP_ENVS:
+        raise CliError(
+            "APP_ENV is set to a runtime or unknown environment: refusing to run (the owner "
+            "CLI runs on the owner's machine with APP_ENV unset, development or test)"
+        )
+    if os.environ.get("DATABASE_URL"):
+        raise CliError(
+            "DATABASE_URL is set: refusing to run inside the API/worker runtime environment "
+            "(run the owner CLI from the owner's machine with MIGRATOR_DATABASE_URL only)"
+        )
 
 
 def _engine() -> Engine:
@@ -118,6 +142,17 @@ def create_admin(engine: Engine, *, email: str, password: str, hasher: PasswordH
     if problem is not None:
         raise CliError(f"password rejected: {problem}")
     uid = uuid.uuid4()
+    try:
+        _insert_admin(engine, uid, email, norm, hasher.hash(password))
+    except IntegrityError as exc:
+        name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if name == "uq_users_email_normalized":
+            raise CliError("an account with this email already exists; nothing changed") from None
+        raise CliError("the database refused the admin account; nothing changed") from None
+    return uid
+
+
+def _insert_admin(engine: Engine, uid: uuid.UUID, email: str, norm: str, pw_hash: str) -> None:
     with engine.begin() as conn:
         conn.execute(text("SELECT set_config('app.user_id', :u, true)"), {"u": str(uid)})
         conn.execute(
@@ -130,7 +165,7 @@ def create_admin(engine: Engine, *, email: str, password: str, hasher: PasswordH
                 "id": uid,
                 "email": email.strip(),
                 "norm": norm,
-                "pw": hasher.hash(password),
+                "pw": pw_hash,
                 "p": uuid.uuid4(),
             },
         )
@@ -141,7 +176,6 @@ def create_admin(engine: Engine, *, email: str, password: str, hasher: PasswordH
             ),
             {"u": uid},
         )
-    return uid
 
 
 def gate_key_rotate(engine: Engine) -> str:
@@ -361,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "ingest-fixtures":
             _fixture_env_check()
+        if args.cmd in OWNER_DB_COMMANDS:
+            _owner_env_check()
         engine = _engine()
         try:
             if args.cmd == "ingest-fixtures" and args.release:
@@ -396,6 +432,11 @@ def main(argv: list[str] | None = None) -> int:
             engine.dispose()
     except CliError as exc:
         sys.stderr.write(f"error: {exc}\n")
+        return 2
+    except SQLAlchemyError as exc:
+        # never the statement, parameters, DETAIL or URL; only the driver error class
+        name = type(getattr(exc, "orig", None) or exc).__name__
+        sys.stderr.write(f"error: the database refused the operation ({name}); nothing changed\n")
         return 2
     return 0
 

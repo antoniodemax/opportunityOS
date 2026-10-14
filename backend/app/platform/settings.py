@@ -78,7 +78,9 @@ class Settings(BaseSettings):
     registration_mode: Literal["closed", "invite_only", "open"] = "invite_only"
     priv4_release_condition_passed: bool = False
 
-    email_adapter: Literal["outbox", "smtp"] = "outbox"
+    # "disabled" (RG5 follow-up): nothing is ever sent; allowed in development/test/staging,
+    # refused in production; /meta/features.email is false (app.email.disabled).
+    email_adapter: Literal["outbox", "smtp", "disabled"] = "outbox"
     smtp_host: str | None = None
     smtp_port: int = 1025
     smtp_from: str | None = None
@@ -109,6 +111,11 @@ class Settings(BaseSettings):
     # only. Empty: a local default in development/test; staging/production refuse to start
     # the worker without an absolute path (storage not restored with the database).
     deletion_ledger_path: str = ""
+
+    # Opt-in (default off): /readyz reports ready when the database is AHEAD of this image (a
+    # revision the image does not know, i.e. after rolling the image back across a migration),
+    # with a WARNING readyz.db_ahead. Empty or known-older databases are never ready.
+    readyz_allow_db_ahead: bool = False
 
     # Runtime role connection (app_api for the API, app_worker for the worker). Optional until
     # P1-T03 wires the engine; never the migrator or superuser role.
@@ -325,6 +332,8 @@ def load_settings(role: Role = "api") -> Settings:
             )
         if raw.email_adapter == "outbox":
             problems.append("EMAIL_ADAPTER=outbox is DEV-ONLY")
+        if raw.email_adapter == "disabled" and raw.app_env == "production":
+            problems.append("EMAIL_ADAPTER=disabled is refused in production (mail must be sent)")
         if raw.email_adapter == "smtp" and not raw.email_configured:
             problems.append("SMTP_HOST and SMTP_FROM are required when EMAIL_ADAPTER=smtp")
         if raw.email_adapter == "smtp" and raw.smtp_tls == "none":

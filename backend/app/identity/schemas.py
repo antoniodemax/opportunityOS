@@ -7,10 +7,14 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.platform.safetext import REFUSED_CLASS
+
 _STRICT = ConfigDict(extra="forbid", str_max_length=512)
 # One address shape for every email input: no whitespace, NUL or other control characters
-# (RG2 M5); a violation is 422 before any limiter or database call.
-_CTL = r"\x00-\x1f\x7f"
+# (RG2 M5); a violation is 422 before any limiter or database call. The refused set matches
+# app.platform.safetext: C0, DEL, C1, the bidi embedding/override/isolate characters and the
+# zero-width/bidi marks U+200B-200F, U+061C, U+2060, U+FEFF (RG5 L4).
+_CTL = REFUSED_CLASS
 EMAIL_PATTERN = rf"^[^@\s{_CTL}]+@[^@\s{_CTL}]+\.[^@\s{_CTL}]+$"
 
 

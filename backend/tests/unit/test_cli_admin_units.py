@@ -105,6 +105,36 @@ def test_every_admin_subcommand_is_registered() -> None:
     assert set(parser_help) == {"source", "report", "job", "queue", "user", "deletion"}
 
 
+_MIGRATOR = "postgresql+psycopg://app_migrator:pw@h/db"
+
+
+@pytest.mark.parametrize("value", ["staging", "production", "Production", "prod", " ", "x"])
+def test_admin_commands_refuse_a_runtime_or_unknown_app_env(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """IMPLEMENTATION_PLAN P1-T22A: the CLI refuses when APP_ENV names the API/worker runtime;
+    anything other than unset/development/test is refused (fail closed, RG5 L)."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MIGRATOR_DATABASE_URL", _MIGRATOR)
+    monkeypatch.setenv("APP_ENV", value)
+    with pytest.raises(CliAdminError, match="APP_ENV") as info:
+        cli_admin.preflight()
+    assert "pw" not in str(info.value)
+
+
+@pytest.mark.parametrize("value", [None, "", "development", "test"])
+def test_admin_commands_accept_the_owner_machine_app_env(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MIGRATOR_DATABASE_URL", _MIGRATOR)
+    if value is None:
+        monkeypatch.delenv("APP_ENV", raising=False)
+    else:
+        monkeypatch.setenv("APP_ENV", value)
+    assert cli_admin.preflight() == _MIGRATOR
+
+
 def test_admin_commands_refuse_runtime_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MIGRATOR_DATABASE_URL", "postgresql+psycopg://app_migrator:pw@h/db")
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://app_api:pw@h/db")

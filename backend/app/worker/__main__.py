@@ -20,6 +20,7 @@ from types import FrameType
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.email.disabled import DisabledSender
 from app.email.outbox import OutboxSender
 from app.email.port import EmailSender
 from app.email.smtp import SmtpSender
@@ -42,6 +43,8 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 
 def email_sender(settings: Settings) -> EmailSender:
+    if settings.email_adapter == "disabled":
+        return DisabledSender()  # never sends; send_email jobs go dead (EMAIL_DISABLED)
     if settings.email_configured and settings.smtp_host and settings.smtp_from:
         return SmtpSender(
             settings.smtp_host,

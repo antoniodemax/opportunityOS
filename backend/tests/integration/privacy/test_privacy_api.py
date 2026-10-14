@@ -63,6 +63,29 @@ def _seed_user_data(ienv: IdentityEnv, client: TestClient, csrf: str) -> None:
     assert client.get("/api/v1/jobs?limit=5").status_code == 200  # writes match cache rows
 
 
+def _email_hits(ienv: IdentityEnv, email: str) -> list[str]:
+    """Every column of every public table, read as the superuser (no grant or RLS hides a row),
+    searched for the address case-insensitively."""
+    hits: list[str] = []
+    columns = ienv.db.run(
+        "postgres",
+        "SELECT c.relname, a.attname FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
+        "WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped",
+    )
+    for table, column in columns:
+        found = ienv.db.run(
+            "postgres",
+            f'SELECT count(*) FROM public."{table}" '  # catalog identifiers only
+            f'WHERE position(:e in lower("{column}"::text)) > 0',
+            e=email.lower(),
+        )
+        if found[0][0]:
+            hits.append(f"{table}.{column}")
+    return hits
+
+
 def _keys(value: object) -> set[str]:
     if isinstance(value, dict):
         return set(value) | {k for v in value.values() for k in _keys(v)}
@@ -223,9 +246,11 @@ def test_full_deletion_mail_first_then_purge_ledger_and_completed_status(
     ienv: IdentityEnv, tmp_path: Path
 ) -> None:
     with ienv.client() as client:
-        csrf = _signed_in(ienv, client, "del3@example.test")
+        register_and_verify(ienv, client, "del3@example.test", bind_invite=True)
+        csrf = login(client, "del3@example.test")
         _seed_user_data(ienv, client, csrf)
         _request_deletion(ienv, client, csrf)
+    assert _email_hits(ienv, "del3@example.test") != []  # the scan sees the address before
     token = ienv.token_from_job_template("deletion_status")
     uid, principal = ienv.db.run("postgres", "SELECT id, audit_principal_id FROM public.users")[0]
     outbox = OutboxSender("test")
@@ -258,6 +283,8 @@ def test_full_deletion_mail_first_then_purge_ledger_and_completed_status(
         column = entry.owner_column or "user_id"
         left = ienv.db.run("postgres", f"SELECT count(*) FROM {name} WHERE {column} = :u", u=uid)
         assert left == [(0,)], name
+    # RG5: no column of any table keeps the address (consumed invites included)
+    assert _email_hits(ienv, "del3@example.test") == []
     lines = ledger.read_text().splitlines()
     assert len(lines) == 1
     assert (

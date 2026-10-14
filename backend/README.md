@@ -99,15 +99,20 @@ rejects `drop_*`, type changes and non-concurrent indexes in `upgrade()` without
 ## Owner CLI admin operations (P1-T22A)
 
 Admin HTTP routes stay disabled until admin TOTP exists (D8); until then the owner runs these
-as `app_migrator` from their own machine (`MIGRATOR_DATABASE_URL` set, `DATABASE_URL` unset:
-the CLI refuses the API/worker runtime environment). Each write asks for confirmation (`--yes`
-skips it), runs one `cli_*` definer (migration 0008) and appends one `audit_append_cli` event
-to the `system` chain; the event id is printed. `--reason` is a code (`^[a-z][a-z0-9_]{0,63}$`),
-never free text.
+as `app_migrator` from their own machine (`MIGRATOR_DATABASE_URL` set, `DATABASE_URL` unset,
+`APP_ENV` unset, `development` or `test`: the CLI refuses the API/worker runtime environment and
+any other `APP_ENV`). Each write asks for confirmation (`--yes` skips it), runs one `cli_*`
+definer (migrations 0008/0009) and appends one `audit_append_cli` event to the `system` chain;
+the event id is printed. `--reason` is a code (`^[a-z][a-z0-9_]{0,63}$`), never free text. The
+read-only commands (`source status`, `queue list`, `report list`) need no confirmation and are
+audited as admin reads (`admin.sources_listed`, `admin.queue_listed`, `admin.reports_listed`,
+details `{count}`).
 
 ```bash
 cd backend
 export MIGRATOR_DATABASE_URL=...   # app_migrator; never echoed
+uv run python -m app.cli source status    # per source: enabled, owner_decision, last success/
+#   error, consecutive failures, newest run status/outcome/times/item counts (migration 0009)
 uv run python -m app.cli source disable --source jobicy --reason kill_switch
 uv run python -m app.cli source enable --source jobicy --reason terms_reviewed   # refused by
 #   ck_sources_enable_complete while the register entry is pending (D-001)
@@ -118,6 +123,8 @@ uv run python -m app.cli source edit --source jobicy --allowed-hosts jobicy.com,
 uv run python -m app.cli report list [--status open] [--limit 50]   # no reporter identity
 uv run python -m app.cli report resolve --report ID --status resolved|dismissed --reason CODE
 uv run python -m app.cli job takedown --job ID --reason CODE   # tombstone; delete or scrub+hide
+uv run python -m app.cli queue list [--status dead|queued|running] [--limit 50]   # default dead;
+#   id, type, status, attempts, last_error (Class:CODE), run_at; never payload or sealed secret
 uv run python -m app.cli queue retry --job ID                   # dead -> queued, no secret restored
 uv run python -m app.cli user suspend|unsuspend|revoke-sessions --email E
 uv run python -m app.cli deletion cancel --request ID           # only while queued

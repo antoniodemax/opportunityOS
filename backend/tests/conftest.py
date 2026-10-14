@@ -38,6 +38,8 @@ SETTING_ENV_NAMES = (
     "SMTP_TLS",
     "SMTP_USERNAME",
     "SMTP_PASSWORD",
+    "READYZ_ALLOW_DB_AHEAD",
+    "DELETION_LEDGER_PATH",
     # Present in ../.env for Compose and the DB harness; refused by Settings in the runtime
     # environment, so they are removed before every create_app() (RG1 review L3).
     "APP_MIGRATOR_DB_PASSWORD",
