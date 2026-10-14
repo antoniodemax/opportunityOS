@@ -1,7 +1,7 @@
 # Progress
 
 **Current phase:** 1 (secure job-discovery vertical slice), IN PROGRESS. Phase 0 planning gate PASSED 2026-10-11.
-**Date:** 2026-10-11
+**Date:** 2026-10-14
 
 ## Phase 0 closure (P1-T00)
 - Planning docs written: PRD, ROADMAP, INTEGRATIONS, ARCHITECTURE, DATABASE_SCHEMA, API_SPEC, SECURITY, TEST_STRATEGY, IMPLEMENTATION_PLAN, ADRs 0001-0010, DECISIONS, DATA_INVENTORY, sources/jobicy.md, research/*.
@@ -35,20 +35,22 @@
 | T19 jobs API | DONE, combined review PASS | 3ff9235, 8c9c302 |
 | T20 matching + wiring | DONE, reviewed | 9a9be77, 54202ec, 3ff9235 |
 | T21 privacy export/delete | DONE; independent review pass-with-fixes, all 6 findings fixed (formal re-verify NOT RUN) | 8e6f9df, 19f6df6 |
-| T22/T22A admin API + CLI ops | NOT DONE (admin routes disabled by design until TOTP) | |
+| T22/T22A admin API + CLI ops | T22A DONE (owner CLI ops, migration 0008); independent security review pass-with-fixes, M-1/L-1..L-7/I-4 fixed. T22 admin HTTP routes NOT BUILT (disabled by design until TOTP, FR-ADM-1 CLI-only in Phase 1); CLI/HTTP audit-parity test deferred (D-017) | 3263fc4, e36fefa |
 | T23 RG4 gate | PARTIAL: combined review covered T12/T17/T19/T20; T21/T22 not built | |
 | T24 jobs screens | DONE; verified live against backend | ed1b29a, db4613f |
-| T25 privacy/admin screens | NOT DONE | |
-| T26 security hardening tests (headers/CSP parity) | NOT DONE | |
+| T25 privacy/admin screens | DONE: privacy screen (export, deletion, acceptance history), public `/deletion-status` (fixes the dead email link), honest admin page (CLI-only). Review pass-with-fixes, all fixed. Signed-in export/delete NOT exercised in a browser; component tests BLOCKED (D-002) | fe53770 |
+| T26 security hardening tests (headers/CSP parity) | DONE locally: API header middleware + 23 tests; `npm run test:headers` vs production preview config (in CI); R-READ on authenticated GETs. Review pass-with-fixes, all fixed. Deployed-edge CSP parity BLOCKED (B-02); Playwright XSS/axe BLOCKED (D-002) | 17debba |
 | T27 Playwright E2E | BLOCKED (D-002); live smoke done manually via curl + headless Chrome | db4613f |
-| T28 performance baseline | NOT DONE | |
+| T28 performance baseline | DONE locally: EXPLAIN plan tests on 10k synthetic jobs, dismissed-filter fix, opt-in latency baseline, `docs/perf/phase1-local-baseline.md` (local, not staging). Known gaps: unfiltered count seq scan (strict xfail), single-process concurrency p95 526 ms at 10 clients. Locust/Lighthouse NOT RUN (D-002/B-10); staging BLOCKED (B-02) | 17debba |
 | T29 staging config | NOT DONE (staging also blocked on B-01/B-02) | |
 | T30 docs/runbooks | PARTIAL (PROGRESS, MATCHING, README updates) | |
 | T31 RG5 / T32 Phase 1 exit | NOT DONE; Phase 1 NOT exited | |
 
-Latest verification (orchestrator, 2026-10-12): backend `pytest -q` with DB: 1585 passed at 8e6f9df (agent run after T21 fixes: 1598 passed; orchestrator reran privacy+security: 86 passed); earlier 1568 passed, 1 NOT RUN (no previous release); ruff, format, mypy (90 files), lint-imports (3 kept) clean. Frontend: eslint, typecheck, 158 tests, build, size 101.73 kB/200 kB pass.
+Latest verification (orchestrator, 2026-10-14, HEAD 17debba tree, quiet DB): backend full DB suite `REQUIRE_DB_TESTS=1 ... pytest -q` -> 1721 passed, 2 skipped (M-prev NOT RUN; perf timing NOT RUN without RUN_PERF=1), 1 xfailed (strict, known count gap), 806 s; ruff check/format (224 files), mypy (102 files), lint-imports (4 kept) clean. Frontend: eslint 0, typecheck 0, node:test 185/185, build ok, size 106.24 kB/200 kB, test:headers 5/5. Migration cleanup: dev DB (built before the 0002/0003 in-place edits) and a fresh DB from head gave byte-identical `pg_dump -s`; 0001-0008 frozen by hash (`tests/migrations/test_migration_freeze.py`, 47600aa, e36fefa); dev DB now at 0008.
 
-Known follow-ups: migration 0003 was edited in place after first apply (move to a new revision before any deployment, L7); fit_desc recomputes up to 500 matches per request (T28); no R-READ limit on GETs; no per-IP limit on public policy reads while IP limits are off; jobs routes lack typed response models/OpenAPI export.
+Previous verification (orchestrator, 2026-10-12): backend `pytest -q` with DB: 1585 passed at 8e6f9df (agent run after T21 fixes: 1598 passed; orchestrator reran privacy+security: 86 passed); earlier 1568 passed, 1 NOT RUN (no previous release); ruff, format, mypy (90 files), lint-imports (3 kept) clean. Frontend: eslint, typecheck, 158 tests, build, size 101.73 kB/200 kB pass.
+
+Known follow-ups: (resolved 2026-10-14: the 0002/0003 in-place edits left no divergent DB, proven by identical schema dumps, and all revisions are now hash-frozen; R-READ applied.) Open: fit_desc recomputes up to 500 matches per request; unfiltered approx_total seq scan; single-process concurrency latency (measure with real uvicorn workers); no per-IP limit on public policy reads while IP limits are off; jobs routes lack typed response models/OpenAPI export; audit `subject_id` may keep a deleted user's id (U-9).
 
 ## Verified environment
 Linux, Claude Code 2.1.294, Node 22.22.2, npm 10.9.7, Python 3.12.3, uv 0.12.3, Docker 29.1.3 + Compose 2.40.3, gh authenticated. Repo `antoniodemax/opportunityOS` is PUBLIC: any push publishes all docs (push requires owner authorization B-02).
@@ -62,7 +64,7 @@ Agents: 11 files in `.claude/agents/` load via `claude -p --agent <name>`; not i
 - Fluent software factory not found (ADR 0001). Duplicate plugin installs.
 
 ## Next task
-Independent review (RG + security) of P1-T02 fixes and P1-T03, then P1-T04 CI (see "T03 evidence", next command).
+See `docs/SESSION_HANDOFF.md` ("Next tasks in order"). The per-task evidence sections below are historical records; their "not committed / not reviewed" labels describe the state when each was written (the task table above is authoritative).
 
 ## T03A evidence (P1-T03A, 2026-10-11)
 - Scripts added to `package.json`: `typecheck` = `tsc -b`; `test` = `node --test "src/**/*.test.ts"` (node:test FALLBACK); `size` = `node scripts/check-bundle-size.mjs` (stdlib, gzip of initial JS from `dist/index.html`, budget 200 kB, `BUNDLE_BUDGET_KB` override); `test:e2e` = `node scripts/not-run.mjs Playwright`. No packages installed; `package-lock.json` unchanged.
