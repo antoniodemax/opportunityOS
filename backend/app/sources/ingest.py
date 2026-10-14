@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.jobs.models import Source, SourceRun
 from app.jobs.savepoint import savepoint
 from app.jobs.upsert import (
+    TOMBSTONED_SQLSTATE,
     SourceRules,
     apply_statuses,
     mark_missed,
@@ -381,7 +382,13 @@ class Ingestor:
                 return upsert_normalized(session, claim.rules, job, now=now), ""
         except QuarantineError as exc:
             return None, exc.reason
-        except (DBAPIError, ValueError, TypeError):
+        except DBAPIError as exc:
+            # Review L-1 (T22A): a takedown that committed between the tombstone pre-check and
+            # the INSERT is refused by the jobs_tombstone_guard trigger; that is "tombstoned".
+            if getattr(exc.orig, "sqlstate", None) == TOMBSTONED_SQLSTATE:
+                return "tombstoned", ""
+            return None, "db_rejected"
+        except (ValueError, TypeError):
             return None, "db_rejected"
 
     @staticmethod

@@ -95,3 +95,46 @@ failure. The SEC-DB-24 log probe reads the server log with `docker compose logs 
 `TEST_DB_LOGS_CMD`). New migrations: `uv run alembic revision -m "..." --rev-id 0002_<name>`; a lint test
 rejects `drop_*`, type changes and non-concurrent indexes in `upgrade()` without a
 `# migration-lint: allow <rule> -- <plan>` annotation.
+
+## Owner CLI admin operations (P1-T22A)
+
+Admin HTTP routes stay disabled until admin TOTP exists (D8); until then the owner runs these
+as `app_migrator` from their own machine (`MIGRATOR_DATABASE_URL` set, `DATABASE_URL` unset:
+the CLI refuses the API/worker runtime environment). Each write asks for confirmation (`--yes`
+skips it), runs one `cli_*` definer (migration 0008) and appends one `audit_append_cli` event
+to the `system` chain; the event id is printed. `--reason` is a code (`^[a-z][a-z0-9_]{0,63}$`),
+never free text.
+
+```bash
+cd backend
+export MIGRATOR_DATABASE_URL=...   # app_migrator; never echoed
+uv run python -m app.cli source disable --source jobicy --reason kill_switch
+uv run python -m app.cli source enable --source jobicy --reason terms_reviewed   # refused by
+#   ck_sources_enable_complete while the register entry is pending (D-001)
+uv run python -m app.cli source edit --source jobicy --allowed-hosts jobicy.com,api.jobicy.com
+#   step 1 prints the diff and a confirm token (applies nothing); step 2 within 5 minutes:
+uv run python -m app.cli source edit --source jobicy --allowed-hosts jobicy.com,api.jobicy.com --confirm TOKEN
+#   applying disables the source and resets owner_decision to pending
+uv run python -m app.cli report list [--status open] [--limit 50]   # no reporter identity
+uv run python -m app.cli report resolve --report ID --status resolved|dismissed --reason CODE
+uv run python -m app.cli job takedown --job ID --reason CODE   # tombstone; delete or scrub+hide
+uv run python -m app.cli queue retry --job ID                   # dead -> queued, no secret restored
+uv run python -m app.cli user suspend|unsuspend|revoke-sessions --email E
+uv run python -m app.cli deletion cancel --request ID           # only while queued
+uv run python -m app.cli deletion replay-ledger --file PATH     # restore runbook; idempotent
+```
+
+Exit codes: 0 done; 2 refused, nothing changed; 1 ledger replay finished but some entries
+were not applied (`busy`: a job of that user was running, stop the worker and replay again;
+`mismatch`: the entry's request id names another principal, investigate the ledger); 3 ledger
+replay stopped by an error and was PARTIALLY APPLIED (the printed counts and the
+`admin.deletion_ledger_replayed` summary event say how many principals were deleted; replay is
+idempotent, so fix the cause and run it again). `replay-ledger` validates the whole file first,
+then asks for confirmation showing the number of entries and of principals still present.
+
+The `source edit --confirm` token is a typo and staleness guard (it binds the lists shown in
+step 1 and the register state at that time, for 5 to 10 minutes), not an authorization: the
+`app_migrator` credential is the authorization.
+
+Audit actions and `details` keys: `app.cli_admin.AUDIT_DETAILS` (the P1-T22 HTTP routes must
+emit the same). Deviations from the spec: docs/DECISIONS.md D-017.

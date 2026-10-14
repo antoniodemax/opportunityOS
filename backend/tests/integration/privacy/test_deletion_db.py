@@ -268,7 +268,8 @@ def test_delete_account_job_has_30_attempts_and_retries_hourly_until_the_cap(
     lines = ledger.read_text().splitlines()
     assert len(lines) == 1
     entry = json.loads(lines[0])
-    assert set(entry) == {"audit_principal_hash", "completed_at"}
+    assert set(entry) == {"audit_principal_hash", "completed_at", "deletion_request_id"}
+    assert entry["deletion_request_id"] == str(rid)  # T22A: replay skips cancelled ids
     assert str(uid) not in lines[0]
     # review L-3: completed_at is the database's completion time, not the worker clock
     db_completed = db.run(

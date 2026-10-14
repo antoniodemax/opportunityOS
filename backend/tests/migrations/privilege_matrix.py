@@ -165,6 +165,8 @@ EXPECTED_TABLES: dict[str, TablePrivileges] = {
         "identity_owner": frozenset({"INSERT"}),
         "purge_owner": frozenset({"SELECT", "UPDATE"}),
     },
+    # 0008_admin_ops (P1-T22A; DATABASE_SCHEMA 5.6): security_invoker view, admin_owner only.
+    "public.admin_job_reports_v": {"admin_owner": frozenset({"SELECT"})},
 }
 
 
@@ -189,9 +191,15 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
     },
     "public.source_runs": {"purge_owner": _cols("SELECT", "id", "status", "started_at")},
     "public.job_reports": {
-        "admin_owner": _cols("SELECT", "id", "status")
+        # 0008: + job_id, reason, note, created_at, resolved_at (admin_job_reports_v, takedown)
+        "admin_owner": _cols(
+            "SELECT", "id", "status", "job_id", "reason", "note", "created_at", "resolved_at"
+        )
         | _cols("UPDATE", "status", "resolved_by_principal", "resolved_at"),
     },
+    # 0008_admin_ops: the takedown reference check reads job_id only.
+    "public.job_user_states": {"admin_owner": _cols("SELECT", "job_id")},
+    "public.match_results": {"admin_owner": _cols("SELECT", "job_id")},
     "public.background_jobs": {
         "app_api": _cols(
             "INSERT", "id", "type", "payload", "sealed_secret", "dedupe_key", "run_at"
@@ -210,7 +218,9 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
         "purge_owner": _cols("SELECT", "id", "type", "status", "payload", "finished_at")
         | _cols("UPDATE", "status", "sealed_secret", "finished_at"),
         "admin_owner": _cols("SELECT", "id", "type", "status", "attempts", "max_attempts")
-        | _cols("UPDATE", "status", "run_at", "attempts", "last_error"),
+        | _cols("UPDATE", "status", "run_at", "attempts", "last_error")
+        # 0008 (review L-2): a requeued dead job carries no stale lease or finish time
+        | _cols("UPDATE", "finished_at", "locked_by", "locked_until", "claimed_at"),
     },
     "public.auth_failure_events": {
         "app_api": _cols("INSERT", "id", "event", "key_hash", "request_id"),
@@ -239,6 +249,8 @@ EXPECTED_COLUMNS: dict[str, ColumnPrivileges] = {
         "gate_owner": _cols("SELECT", "id", "status", "role"),
         "audit_owner": _cols("SELECT", "id", "role"),
         "admin_owner": _cols("SELECT", "id", "role", "status"),
+        # 0008_admin_ops: cli_deletion_cancel restores the account (users_guard allows it)
+        "purge_owner": _cols("UPDATE", "status", "deletion_requested_at", "updated_at"),
     },
     "public.sessions": {
         "app_api": _cols(
@@ -336,6 +348,25 @@ EXPECTED_DEFINERS: dict[str, tuple[str, frozenset[str]]] = {
     "public.deletion_status_lookup(bytea)": ("identity_owner", frozenset({"app_api"})),
     "public.delete_user(uuid)": ("purge_owner", frozenset({"app_worker"})),
     "public.deletion_sla_status()": ("purge_owner", frozenset({"app_worker"})),
+    # 0008_admin_ops (P1-T22A owner CLI): EXECUTE app_migrator only, never an app role
+    **{
+        sig: (owner, frozenset({"app_migrator"}))
+        for sig, owner in (
+            ("public.cli_source_set_enabled(text, boolean)", "admin_owner"),
+            ("public.cli_source_set_hosts(text, text[], text[], text[], text[])", "admin_owner"),
+            ("public.cli_job_takedown(uuid, text)", "admin_owner"),
+            ("public.cli_report_resolve(uuid, text)", "admin_owner"),
+            ("public.cli_job_reports_list(text, integer)", "admin_owner"),
+            ("public.cli_queue_retry(uuid)", "admin_owner"),
+            ("public.cli_user_set_suspended(text, boolean)", "identity_owner"),
+            ("public.cli_user_revoke_sessions(text)", "identity_owner"),
+            ("public.cli_deletion_cancel(uuid)", "purge_owner"),
+            ("public.cli_deletion_replay(bytea, uuid)", "purge_owner"),
+            ("public.cli_deletion_present(bytea[])", "purge_owner"),
+        )
+    },
+    # 0008 (review L-5): the delete_account worker reads a request's status only
+    "public.deletion_request_state(uuid)": ("purge_owner", frozenset({"app_worker"})),
 }
 
 

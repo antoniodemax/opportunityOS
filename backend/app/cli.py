@@ -6,6 +6,7 @@ release step: ``MIGRATOR_DATABASE_URL`` is required here and refused by the API/
     python -m app.cli gate-key rotate | gate-key retire --key-id N
     python -m app.cli seal-keygen                              # EMAIL_SEAL_* pair, shown once
     python -m app.cli ingest-fixtures [--hold | --release]     # DEV/TEST ONLY, no network
+    python -m app.cli source|report|job|queue|user|deletion ... # admin ops (app.cli_admin)
 
 FORCE RLS binds app_migrator too (spike M1.1 F2): user-owned writes set ``app.user_id`` to the
 row's user with ``set_config(..., true)`` inside the transaction. No HTTP route can create
@@ -27,6 +28,7 @@ import httpx
 from sqlalchemy import Connection, Engine, create_engine, pool, text
 from sqlalchemy.orm import sessionmaker
 
+from app import cli_admin
 from app.email.seal import generate_keypair
 from app.identity.passwords import PasswordHasher, password_problem
 from app.identity.tokens import invite_hash, new_invite_code, normalize_email
@@ -327,7 +329,7 @@ def release_fixture_hold(engine: Engine) -> bool:
     return done is not None
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
     inv = sub.add_parser("create-invite")
@@ -344,7 +346,14 @@ def main(argv: list[str] | None = None) -> int:
     mode = fx.add_mutually_exclusive_group()
     mode.add_argument("--hold", action="store_true", help="keep fixture jobs visible locally")
     mode.add_argument("--release", action="store_true", help="undo --hold, ingest nothing")
-    args = parser.parse_args(argv)
+    cli_admin.register(sub)  # P1-T22A owner admin operations
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.cmd in cli_admin.COMMANDS:
+        return cli_admin.run(args)
     try:
         if args.cmd == "seal-keygen":
             public, private = generate_keypair()

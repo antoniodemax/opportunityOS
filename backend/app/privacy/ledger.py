@@ -1,7 +1,10 @@
 """Deletion ledger kept OUTSIDE the database (P1-T21; DATABASE_SCHEMA 6.3, NFR-PRIV-3).
 
-When ``delete_user`` completes, the worker appends ``{audit_principal_hash, completed_at}`` (no
-user id, no email) as one JSON line to an append-only file. The restore runbook replays the
+When ``delete_user`` completes, the worker appends
+``{audit_principal_hash, completed_at, deletion_request_id}`` (no user id, no email; the
+request id is random and recorded since T22A so replay can skip a request that is
+``cancelled`` in a restored database; older lines without it are still replayed) as one JSON
+line to an append-only file. The restore runbook replays the
 ledger after any restore so deleted users are deleted again (replay through the owner CLI as
 ``app_migrator``; the drill is Phase 5). Design stub: a local file; production points
 ``DELETION_LEDGER_PATH`` at storage that is not restored with the database (backup bucket).
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -32,14 +36,22 @@ class FileLedger:
     def __init__(self, path: Path) -> None:
         self._path = path
 
-    def append(self, principal_hash: bytes, completed_at: datetime) -> None:
+    def append(
+        self,
+        principal_hash: bytes,
+        completed_at: datetime,
+        request_id: uuid.UUID | None = None,
+    ) -> None:
         if len(principal_hash) != 32:
             raise LedgerError("principal hash must be 32 bytes")
+        entry = {
+            "audit_principal_hash": principal_hash.hex(),
+            "completed_at": completed_at.isoformat(),
+        }
+        if request_id is not None:
+            entry["deletion_request_id"] = str(request_id)
         line = json.dumps(
-            {
-                "audit_principal_hash": principal_hash.hex(),
-                "completed_at": completed_at.isoformat(),
-            },
+            entry,
             separators=(",", ":"),
             sort_keys=True,
         )

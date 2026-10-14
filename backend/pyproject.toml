@@ -63,6 +63,7 @@ addopts = "-ra --strict-markers"
 markers = [
     "sec(id): canonical security test id (SECURITY.md 13/17), e.g. SEC-DB-10",
     "db: needs Postgres (TEST_ADMIN_URL); BLOCKED skip without it, FAIL with REQUIRE_DB_TESTS=1",
+    "perf: local timing baseline (P1-T28); NOT RUN unless RUN_PERF=1, never a CI gate",
 ]
 
 [tool.coverage.run]
@@ -98,6 +99,7 @@ forbidden_modules = [
     "app.approvals",
     "app.audit",
     "app.cli",
+    "app.cli_admin",
     "app.email",
     "app.identity",
     "app.jobs",
@@ -121,6 +123,7 @@ forbidden_modules = [
     "app.approvals",
     "app.audit",
     "app.cli",
+    "app.cli_admin",
     "app.email",
     "app.identity",
     "app.jobs",
@@ -132,4 +135,27 @@ forbidden_modules = [
     "app.sources",
     "app.worker",
 ]
+allow_indirect_imports = false
+
+# P1-T22A: the owner CLI (app_migrator, admin operations) is never imported by the API or
+# worker runtime, nor by the domain modules they load.
+[[tool.importlinter.contracts]]
+id = "runtime-not-owner-cli"
+name = "The API, worker and domain modules never import the owner CLI"
+type = "forbidden"
+source_modules = [
+    "app.main",
+    "app.worker",
+    "app.queue",
+    "app.identity",
+    "app.jobs",
+    "app.profile",
+    "app.privacy",
+    "app.platform",
+    "app.sources",
+    "app.audit",
+    "app.email",
+    "app.matching",
+]
+forbidden_modules = ["app.cli", "app.cli_admin"]
 allow_indirect_imports = false

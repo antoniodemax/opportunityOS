@@ -5,7 +5,8 @@ Runs in the worker (role ``app_worker``) inside the ingestion transaction. Rules
 - listing-host allowlist (N-4): the host of ``canonical_url`` and of a non-NULL ``apply_url``
   must be an exact member of the source's ``listing_hosts``; otherwise the item is quarantined
   with ``url_host_not_allowed`` (the trigger ``jobs_url_host_check`` is the backstop);
-- a tombstoned ``(source_id, source_job_id)`` is never (re)created;
+- a tombstoned ``(source_id, source_job_id)`` is never (re)created (pre-check here; the
+  ``jobs_tombstone_guard`` trigger is authoritative and closes the race with a takedown);
 - dedup: unique ``(source_id, source_job_id)``; an unchanged item (same ``raw_hash``) only
   advances ``last_seen_at`` and resets ``missed_refreshes``, so re-ingesting the same data is a
   no-op on content and ``updated_at``;
@@ -31,6 +32,8 @@ _JOBS: Final[Table] = Job.__table__  # type: ignore[assignment]
 _TOMBSTONES: Final[Table] = JobTombstone.__table__  # type: ignore[assignment]
 
 UpsertResult = Literal["inserted", "updated", "unchanged", "tombstoned"]
+# SQLSTATE raised by the jobs_tombstone_guard trigger (migration 0008, review L-1).
+TOMBSTONED_SQLSTATE: Final = "OS409"
 
 
 @dataclass(frozen=True, slots=True)

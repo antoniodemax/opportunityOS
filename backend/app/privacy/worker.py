@@ -32,6 +32,8 @@ logger = logging.getLogger("app.worker")
 
 DELETE_ACCOUNT = "delete_account"
 _DELETE = text("SELECT outcome, principal_hash, completed_at FROM public.delete_user(:r)")
+_STATE = text("SELECT public.deletion_request_state(:r)")
+_CLOSED = frozenset({"cancelled", "completed"})
 _SLA = text("SELECT queued_overdue, purging_stuck, failed FROM public.deletion_sla_status()")
 
 
@@ -49,13 +51,19 @@ class DeleteAccountHandler:
         row = ctx.session.execute(_DELETE, {"r": request_id}).one()
         outcome, digest, completed_at = str(row[0]), row[1], row[2]
         if outcome == "not_eligible":
+            # Review L-5 (T22A): a request the owner cancelled, or one already completed (e.g.
+            # by a ledger replay), never becomes eligible; finish instead of retrying 30 times.
+            state = ctx.session.execute(_STATE, {"r": request_id}).scalar_one_or_none()
+            if state in _CLOSED:
+                log_event(logger, logging.INFO, "deletion.request_closed", job_type=DELETE_ACCOUNT)
+                return
             raise JobError("not eligible", code="NOT_ELIGIBLE")
         if outcome == "rate_limited":
             raise JobError("rate limited", code="RATE_LIMITED")
         if outcome != "completed" or digest is None or completed_at is None:
             raise JobError("unexpected outcome", code="UNEXPECTED_OUTCOME")
         try:
-            self._ledger.append(bytes(digest), completed_at)  # the DB completion time (L-3)
+            self._ledger.append(bytes(digest), completed_at, request_id)  # DB time (L-3)
         except LedgerError:
             raise JobError("ledger", code="LEDGER_UNAVAILABLE") from None  # rolls the purge back
         log_event(logger, logging.INFO, "deletion.completed", job_type=DELETE_ACCOUNT)
