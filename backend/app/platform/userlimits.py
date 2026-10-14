@@ -1,7 +1,7 @@
-"""Per-user request limits (review M3; API_SPEC 1.7 R-SEARCH, R-WRITE).
+"""Per-user request limits (review M3; API_SPEC 1.7 R-READ, R-SEARCH, R-WRITE).
 
-Counts go through the increment-only definer ``rate_limit_hit`` (scopes ``search`` and
-``write`` are in the fixed DATABASE_SCHEMA 3.5 list), keyed by HMAC(limiter pepper, user id).
+Counts go through the increment-only definer ``rate_limit_hit`` (scopes ``read``, ``search``
+and ``write`` are in the fixed DATABASE_SCHEMA 3.5 list), keyed by HMAC(limiter pepper, user id).
 Each hit runs in its OWN short transaction before the work, so a request that later fails
 still counts and the counter never shares the request's rollback. Over the limit -> 429
 ``RATE_LIMITED`` with ``Retry-After``.
@@ -28,6 +28,7 @@ class UserLimit:
     window_s: int
 
 
+READ: Final = UserLimit("read", 300, 60)  # R-READ: authenticated GETs
 SEARCH: Final = UserLimit("search", 60, 60)  # R-SEARCH: GET /jobs with q or fit_desc
 WRITE: Final = UserLimit("write", 120, 60)  # R-WRITE: authenticated unsafe methods
 
@@ -54,3 +55,10 @@ def enforce(factory: sessionmaker[Session], key: bytes, limit: UserLimit) -> Non
     if count > limit.max_hits:
         retry = max(1, math.ceil(limit.window_s - (now % limit.window_s)))
         raise RateLimited(headers={"Retry-After": str(retry)})
+
+
+def enforce_for_user(
+    factory: sessionmaker[Session], pepper: str, limit: UserLimit, user_id: object
+) -> None:
+    """Count one hit for ``user_id`` under ``limit`` (HMAC-keyed); 429 when over."""
+    enforce(factory, user_key(pepper, limit, user_id), limit)

@@ -39,13 +39,24 @@ _CTX = Depends(current_context)
 _VERIFIED = [policy(Policy.VERIFIED)]
 
 
-def _write_limit(rt: IdentityRuntime, ctx: RequestContext | None) -> None:
-    """R-WRITE per user (review M3), counted before the write in its own transaction."""
+def _user_limit(
+    rt: IdentityRuntime, ctx: RequestContext | None, limit: userlimits.UserLimit
+) -> None:
+    """Per-user limit, counted before the work in its own transaction (review M3)."""
     if ctx is None:
         raise Unauthenticated()
     pepper = rt.settings.limiter_pepper.get_secret_value()
-    userlimits.enforce(rt.factory, userlimits.user_key(pepper, userlimits.WRITE, ctx.user_id),
-                       userlimits.WRITE)  # fmt: skip
+    userlimits.enforce(rt.factory, userlimits.user_key(pepper, limit, ctx.user_id), limit)
+
+
+def _write_limit(rt: IdentityRuntime, ctx: RequestContext | None) -> None:
+    """R-WRITE per user (API_SPEC 1.7)."""
+    _user_limit(rt, ctx, userlimits.WRITE)
+
+
+def _read_limit(rt: IdentityRuntime, ctx: RequestContext | None) -> None:
+    """R-READ per user (API_SPEC 1.7): every authenticated GET."""
+    _user_limit(rt, ctx, userlimits.READ)
 
 
 @contextmanager
@@ -65,6 +76,7 @@ def _unit(
 def get_profile(
     response: Response, rt: IdentityRuntime = _RT, ctx: RequestContext | None = _CTX
 ) -> ProfileOut:
+    _read_limit(rt, ctx)
     with _unit(rt, ctx, response) as (session, scope):
         return service.get_profile(session, scope)
 
@@ -90,6 +102,7 @@ def _register(collection: str) -> None:
     def list_facts(
         response: Response, rt: IdentityRuntime = _RT, ctx: RequestContext | None = _CTX
     ) -> list[BaseModel]:
+        _read_limit(rt, ctx)
         with _unit(rt, ctx, response) as (session, scope):
             return service.list_facts(session, scope, collection)
 

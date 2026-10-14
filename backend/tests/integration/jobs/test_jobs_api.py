@@ -143,7 +143,12 @@ def test_state_save_dismiss_restore_and_errors(ienv: IdentityEnv) -> None:
         assert [i["id"] for i in _all(client, "&state=saved")] == [job]
         r = client.put(url, json={"saved": False, "dismissed": True}, headers=headers(csrf))
         assert r.status_code == 204
-        assert job not in [i["id"] for i in _all(client)]  # hidden by default
+        listed = [i["id"] for i in _all(client)]
+        assert job not in listed  # hidden by default
+        # ...and ONLY that job: every other visible job is still listed (P1-T28 anti-join).
+        everything = [i["id"] for i in _all(client, "&state=all")]
+        assert sorted(listed) == sorted(i for i in everything if i != job)
+        assert len(listed) == len(everything) - 1
         assert [i["id"] for i in _all(client, "&state=dismissed")] == [job]
         assert job in [i["id"] for i in _all(client, "&state=all")]
         r = client.put(url, json={"saved": False, "dismissed": False}, headers=headers(csrf))
@@ -157,6 +162,27 @@ def test_state_save_dismiss_restore_and_errors(ienv: IdentityEnv) -> None:
         body = {"saved": True, "dismissed": False}
         assert client.put(missing, json=body, headers=headers(csrf)).status_code == 404
         assert client.put(url, json=body, headers=headers()).status_code == 403  # no CSRF
+
+
+def test_dismissal_is_per_user(ienv: IdentityEnv) -> None:
+    """B dismissing X hides X from B only: A still sees X by default and has no dismissals."""
+    _ingest(ienv)
+    job = _job_id(ienv, "110001")
+    with ienv.client() as b:
+        csrf_b = _signed_in(ienv, b, "dis-b@example.test")
+        body = {"saved": False, "dismissed": True}
+        r = b.put(f"{API}/{job}/state", json=body, headers=headers(csrf_b))
+        assert r.status_code == 204, r.text
+        assert job not in [i["id"] for i in _all(b)]
+        assert [i["id"] for i in _all(b, "&state=dismissed")] == [job]
+    with ienv.client() as a:
+        _signed_in(ienv, a, "dis-a@example.test")
+        default = [i["id"] for i in _all(a)]
+        assert job in default
+        assert len(default) == len(_all(a, "&state=all"))
+        assert _all(a, "&state=dismissed") == []
+        hit = next(i for i in _all(a) if i["id"] == job)
+        assert hit["state"] == {"saved": False, "dismissed": False}
 
 
 def test_detail_contract_and_disabled_source_is_404(ienv: IdentityEnv) -> None:

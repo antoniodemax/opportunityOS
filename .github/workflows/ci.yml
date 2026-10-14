@@ -208,7 +208,7 @@ jobs:
         run: docker compose down -v
 
   frontend:
-    name: frontend (lint, typecheck, test, build, size)
+    name: frontend (lint, typecheck, test, build, headers, size)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -224,6 +224,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test -- --run
       - run: npm run build
+      # P1-T26: production security headers as served by `vite preview` on dist/ (loopback).
+      - run: npm run test:headers
       - run: npm run size
 
   e2e:

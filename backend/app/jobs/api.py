@@ -59,7 +59,7 @@ def _unit(
 
 
 def _limit(rt: IdentityRuntime, ctx: RequestContext | None, limit: userlimits.UserLimit) -> None:
-    """Per-user R-SEARCH / R-WRITE (review M3), counted before the work."""
+    """Per-user R-READ / R-SEARCH / R-WRITE (review M3), counted before the work."""
     if ctx is None:
         raise Unauthenticated()
     pepper = rt.settings.limiter_pepper.get_secret_value()
@@ -101,6 +101,9 @@ def list_jobs(
     rt: IdentityRuntime = _RT,
     ctx: RequestContext | None = _CTX,
 ) -> dict[str, Any]:
+    # R-READ on every authenticated GET; with q or sort=fit_desc R-SEARCH is counted as well,
+    # so such a request consumes one hit from BOTH buckets (API_SPEC 1.7).
+    _limit(rt, ctx, userlimits.READ)
     for value in (q, company):  # review M2: same rule as the SafeText type
         if value is not None:
             try:
@@ -140,6 +143,7 @@ def get_job(
     rt: IdentityRuntime = _RT,
     ctx: RequestContext | None = _CTX,
 ) -> dict[str, Any]:
+    _limit(rt, ctx, userlimits.READ)
     with _unit(rt, ctx, response) as (session, scope):
         return service.get_job(session, scope, job_id)
 
@@ -151,6 +155,7 @@ def get_match(
     rt: IdentityRuntime = _RT,
     ctx: RequestContext | None = _CTX,
 ) -> dict[str, Any]:
+    _limit(rt, ctx, userlimits.READ)
     with _unit(rt, ctx, response) as (session, scope):
         return service.get_match(session, scope, job_id)
 

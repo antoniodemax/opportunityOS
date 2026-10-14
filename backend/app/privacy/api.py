@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
 
 from app.identity.sessions import IdentityRuntime, clear_session_cookie, runtime
+from app.platform import userlimits
 from app.platform.errors import Unauthenticated
 from app.platform.policies import Policy, current_context, policy
 from app.platform.tenancy import RequestContext
@@ -70,5 +71,10 @@ def policy_acceptances(
     response: Response, rt: IdentityRuntime = _RT, ctx: RequestContext | None = _CTX
 ) -> schemas.AcceptancesOut:
     response.headers["Cache-Control"] = "no-store"
-    items = service.acceptance_history(rt, _require(ctx))
+    current = _require(ctx)
+    # R-READ (API_SPEC 1.7, EP-PRIV-06). GET /me/export is governed by R-EXPORT instead.
+    userlimits.enforce_for_user(
+        rt.factory, rt.settings.limiter_pepper.get_secret_value(), userlimits.READ, current.user_id
+    )
+    items = service.acceptance_history(rt, current)
     return schemas.AcceptancesOut(items=[schemas.AcceptanceOut(**i) for i in items])

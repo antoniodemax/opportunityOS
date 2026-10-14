@@ -14,6 +14,7 @@ from app.identity.sessions import (
     runtime,
     set_session_cookie,
 )
+from app.platform import userlimits
 from app.platform.policies import Policy, current_context, policy
 from app.platform.tenancy import RequestContext
 
@@ -105,6 +106,10 @@ def get_session(
 ) -> schemas.SessionOut:
     _no_store(response)
     current = _require(ctx)
+    # R-READ (API_SPEC 1.7, EP-AUTH-06), counted before the work in its own transaction.
+    userlimits.enforce_for_user(
+        rt.factory, rt.settings.limiter_pepper.get_secret_value(), userlimits.READ, current.user_id
+    )
     return _session_out(rt, current, service.me(rt, current))
 
 

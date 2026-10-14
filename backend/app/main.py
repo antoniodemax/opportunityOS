@@ -19,6 +19,7 @@ from app.platform.logging import configure_logging
 from app.platform.middleware import RequestContextMiddleware
 from app.platform.migrate import ReadinessProbe
 from app.platform.policies import Policy, policy
+from app.platform.security_headers import SecurityHeadersMiddleware
 from app.platform.settings import Settings, load_settings
 
 # Framework/library HTTPExceptions: keep the 4xx status, map it to a stable code.
@@ -183,6 +184,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_handler)
     app.add_middleware(
         RequestContextMiddleware, edge_secret=settings.trusted_proxy_secret.get_secret_value()
+    )
+    # Added last = outermost: also covers the context middleware's last-resort 500 (P1-T26).
+    app.add_middleware(
+        SecurityHeadersMiddleware,
+        hsts=not settings.is_local,
+        csp_exempt_paths=("/docs", "/docs/oauth2-redirect", "/redoc") if settings.is_local else (),
     )
 
     # async: never waits for a worker thread, so an Argon2 burst cannot starve it (SEC-AUTH-09).

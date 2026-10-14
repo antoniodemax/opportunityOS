@@ -10,6 +10,7 @@
     "typecheck": "tsc -b",
     "test": "node --test \"src/**/*.test.ts\"",
     "size": "node scripts/check-bundle-size.mjs",
+    "test:headers": "node --test scripts/preview-headers.test.mjs",
     "test:e2e": "node scripts/not-run.mjs Playwright",
     "preview": "vite preview"
   },

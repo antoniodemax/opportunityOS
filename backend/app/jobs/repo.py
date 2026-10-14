@@ -171,7 +171,18 @@ def _filtered(scope: TenantScope, f: JobFilters) -> Select[Any]:
     elif f.state == "dismissed":
         stmt = stmt.where(_STATES.c.dismissed_at.is_not(None))
     elif f.state == "hidden_dismissed":
-        stmt = stmt.where(_STATES.c.dismissed_at.is_(None))
+        # An owned anti-join, not ``WHERE states.dismissed_at IS NULL`` on the outer-joined row:
+        # the planner misestimates that filter (~50 of 10k rows) and then seq-scans ``jobs`` and
+        # sorts instead of walking ``ix_jobs_posted`` under the LIMIT (P1-T28 EXPLAIN test).
+        # Same result: a job is hidden iff the caller has a state row with ``dismissed_at``.
+        hidden = _STATES.alias("dismissed_states")  # not correlated to the outer join
+        stmt = stmt.where(
+            ~exists().where(
+                owned_by(hidden.c.user_id, scope),
+                hidden.c.job_id == _JOBS.c.id,
+                hidden.c.dismissed_at.is_not(None),
+            )
+        )
     if not f.include_closed:
         stmt = stmt.where(~MAY_BE_CLOSED)
     return stmt
