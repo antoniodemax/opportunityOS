@@ -1,6 +1,7 @@
 # Progress
 
-**Current phase:** 1 (secure job-discovery vertical slice), IN PROGRESS. Phase 0 planning gate PASSED 2026-10-11.
+**Scope (2026-11-06):** personal local-first MVP (ADR 0011 / D-018); current work follows `docs/ROADMAP.md` "Personal MVP (authoritative)". See "Personal MVP rescope" at the end of this file.
+**Current phase:** 1 (secure job-discovery vertical slice), IN PROGRESS, NOT exited. Phase 0 planning gate PASSED 2026-10-11.
 **Date:** 2026-10-14
 
 ## Phase 0 closure (P1-T00)
@@ -25,7 +26,7 @@
 | T07 audit, queue, worker | DONE | 8f7c94d, d17552f |
 | T08 tenancy framework | DONE | 8097124 |
 | T09/T10 identity, sessions, CSRF, limits | DONE; RG2 pass-with-fixes, fixes applied (M1-M7, L1-L7) | 2510018, 3ff9235 |
-| T11 RG2 gate | fixes applied and spot-checked in combined review; formal RG2 re-verify NOT RUN | 3ff9235 |
+| T11 RG2 gate | PASS: formal re-verification 2026-10-14 (RG5 reviewer): all 14 fixes present, each with a covering test; follow-up gaps G1-G6 closed with tests | 3ff9235, 7bb34fa |
 | T12 profile API | DONE, combined review PASS | 3ff9235, 8c9c302 |
 | T13 frontend foundation | DONE except BLOCKED items (D-002) | 5b136c1..ad1eb04 |
 | T14 auth/profile screens | DONE; registration UI verified live | ed1b29a, final commit |
@@ -34,19 +35,21 @@
 | T18 RG3 gate | PASS (sources/matching review + re-verify in combined review) | c5c56aa, 54202ec, 8c9c302 |
 | T19 jobs API | DONE, combined review PASS | 3ff9235, 8c9c302 |
 | T20 matching + wiring | DONE, reviewed | 9a9be77, 54202ec, 3ff9235 |
-| T21 privacy export/delete | DONE; independent review pass-with-fixes, all 6 findings fixed (formal re-verify NOT RUN) | 8e6f9df, 19f6df6 |
+| T21 privacy export/delete | DONE; review fixes formally re-verified PASS 2026-10-14 (RG5 reviewer) | 8e6f9df, 19f6df6 |
 | T22/T22A admin API + CLI ops | T22A DONE (owner CLI ops, migration 0008); independent security review pass-with-fixes, M-1/L-1..L-7/I-4 fixed. T22 admin HTTP routes NOT BUILT (disabled by design until TOTP, FR-ADM-1 CLI-only in Phase 1); CLI/HTTP audit-parity test deferred (D-017) | 3263fc4, e36fefa |
-| T23 RG4 gate | PARTIAL: combined review covered T12/T17/T19/T20; T21/T22 not built | |
+| T23 RG4 gate | PASS-WITH-FINDINGS 2026-10-14 (no Critical/High); Mediums (source health/dead-letter CLI views, route-wide log scrub) and Lows fixed in migration 0009 + tests, each fix round independently reviewed | 7bb34fa |
 | T24 jobs screens | DONE; verified live against backend | ed1b29a, db4613f |
 | T25 privacy/admin screens | DONE: privacy screen (export, deletion, acceptance history), public `/deletion-status` (fixes the dead email link), honest admin page (CLI-only). Review pass-with-fixes, all fixed. Signed-in export/delete NOT exercised in a browser; component tests BLOCKED (D-002) | fe53770 |
 | T26 security hardening tests (headers/CSP parity) | DONE locally: API header middleware + 23 tests; `npm run test:headers` vs production preview config (in CI); R-READ on authenticated GETs. Review pass-with-fixes, all fixed. Deployed-edge CSP parity BLOCKED (B-02); Playwright XSS/axe BLOCKED (D-002) | 17debba |
-| T27 Playwright E2E | BLOCKED (D-002); live smoke done manually via curl + headless Chrome | db4613f |
+| T27 Playwright E2E | BLOCKED (D-002). Substitutes, not equivalents: manual headless-Chrome smoke (db4613f) and live API smoke 2026-10-14 via the Vite proxy (register 202, Mailpit verify 204, login, export 401 before reauth, reauth 204, export 200, cross-site export 403, acceptances 200) | db4613f |
 | T28 performance baseline | DONE locally: EXPLAIN plan tests on 10k synthetic jobs, dismissed-filter fix, opt-in latency baseline, `docs/perf/phase1-local-baseline.md` (local, not staging). Known gaps: unfiltered count seq scan (strict xfail), single-process concurrency p95 526 ms at 10 clients. Locust/Lighthouse NOT RUN (D-002/B-10); staging BLOCKED (B-02) | 17debba |
-| T29 staging config | NOT DONE (staging also blocked on B-01/B-02) | |
-| T30 docs/runbooks | PARTIAL (PROGRESS, MATCHING, README updates) | |
-| T31 RG5 / T32 Phase 1 exit | NOT DONE; Phase 1 NOT exited | |
+| T29 staging config | PREPARED, NOT PROVISIONED: env template (role split), Vercel template (headers == csp.ts), bootstrap-roles.sql, pooler check, preflight validator (32 tests, in CI), disabled deploy workflow; bootstrap + rollback rehearsed on isolated scratch containers. Review pass-with-fixes, all fixed. Provisioning BLOCKED-ON-OWNER: B-01, B-02, B-04 (or EMAIL_ADAPTER=disabled), B-05, B-08 | 6a13863 |
+| T30 docs/runbooks | DONE locally: `docs/runbooks/` (local deploy + rollback, migrations policy, owner CLI, incident basics, BACKUP NOTE: no backup at $0, restore UNPROVEN), README rewritten. Fresh-clone README walkthrough NOT RUN; rollback rehearsal on the shared dev stack NOT RUN (done on isolated scratch images instead) | 6a13863 |
+| T31 RG5 / T32 Phase 1 exit | RG5 review done (no Critical/High; findings fixed). Phase 1 NOT exited: local exit criteria 1, 2 (D-002/B-02), 7 (D-001), 12 (owner spot-check) remain; see 'Phase 1 exit status' below | 7bb34fa |
 
-Latest verification (orchestrator, 2026-10-14, HEAD 17debba tree, quiet DB): backend full DB suite `REQUIRE_DB_TESTS=1 ... pytest -q` -> 1721 passed, 2 skipped (M-prev NOT RUN; perf timing NOT RUN without RUN_PERF=1), 1 xfailed (strict, known count gap), 806 s; ruff check/format (224 files), mypy (102 files), lint-imports (4 kept) clean. Frontend: eslint 0, typecheck 0, node:test 185/185, build ok, size 106.24 kB/200 kB, test:headers 5/5. Migration cleanup: dev DB (built before the 0002/0003 in-place edits) and a fresh DB from head gave byte-identical `pg_dump -s`; 0001-0008 frozen by hash (`tests/migrations/test_migration_freeze.py`, 47600aa, e36fefa); dev DB now at 0008.
+Latest verification (orchestrator, 2026-10-14, tree of 7bb34fa..6209352, quiet DB, no agents running): backend full DB suite -> 1874 passed, 2 skipped (M-prev NOT RUN: no release; perf timing NOT RUN without RUN_PERF=1), 1 xfailed (strict known count gap), 664 s; ruff check + format (246 files), mypy (104 files), lint-imports (4 kept) clean. Frontend: eslint 0, typecheck 0, node:test 189/189, build ok, size 106.60 kB/200 kB, test:headers 5/5, test:staging 32/32, staging preflight exit 0, actionlint 0. Security scans: gitleaks over full history no leaks (working-tree scan: 5 hits, all in unchanged committed files already allowlisted by fingerprint in .gitleaksignore); pip-audit no known vulnerabilities; npm audit 0. Migrations 0001-0009 hash-frozen; dev DB at 0009_rg5_fixes. Live API smoke via the Vite proxy passed (see T27 row).
+
+Earlier verification (orchestrator, 2026-10-14, HEAD 17debba tree, quiet DB): backend full DB suite `REQUIRE_DB_TESTS=1 ... pytest -q` -> 1721 passed, 2 skipped (M-prev NOT RUN; perf timing NOT RUN without RUN_PERF=1), 1 xfailed (strict, known count gap), 806 s; ruff check/format (224 files), mypy (102 files), lint-imports (4 kept) clean. Frontend: eslint 0, typecheck 0, node:test 185/185, build ok, size 106.24 kB/200 kB, test:headers 5/5. Migration cleanup: dev DB (built before the 0002/0003 in-place edits) and a fresh DB from head gave byte-identical `pg_dump -s`; 0001-0008 frozen by hash (`tests/migrations/test_migration_freeze.py`, 47600aa, e36fefa); dev DB now at 0008.
 
 Previous verification (orchestrator, 2026-10-12): backend `pytest -q` with DB: 1585 passed at 8e6f9df (agent run after T21 fixes: 1598 passed; orchestrator reran privacy+security: 86 passed); earlier 1568 passed, 1 NOT RUN (no previous release); ruff, format, mypy (90 files), lint-imports (3 kept) clean. Frontend: eslint, typecheck, 158 tests, build, size 101.73 kB/200 kB pass.
 
@@ -523,3 +526,29 @@ Next command: independent review of the T14/T24 diff (`git diff -- src`), then r
 - Tests written first and observed failing before the fix: 13 failed (6 DB deletion tests incl. the 5-connection barrier race, the payload scan and the running-job claim; the concurrent POST /me/deletion test; 6 settings cases), plus a collection error for the missing `EXPORT_COVERAGE`. The isolation test passed before the fix, as expected for a guard test.
 - Accepted residue found by the new scan: audit rows keep their chain scope `u:<principal>` (`audit_events.scope`, `audit_chain_heads.scope`). This is by design, and the rows are unlinkable once `audit_principals` is deleted. The scan covers text, json and array columns only; uuid columns are out of scope (`audit_events.subject_id` can hold the user id for `subject_type='user'` events, an existing design point to raise in review).
 - Results: `ruff check` and `ruff format --check` on touched paths: clean (18 files). `uv run mypy`: Success, 99 files. `uv run lint-imports`: 3 kept, 0 broken. Targeted run (privacy integration + unit, identity units, privilege matrix, audit/queue catalog): 92 passed. FULL suite `REQUIRE_DB_TESTS=1 TEST_ADMIN_URL=... uv run --env-file ../.env pytest -q`: 1598 passed, 1 skipped (M-prev NOT RUN), 366.08 s.
+
+## Phase 1 exit status (2026-10-14, orchestrator; source: RG5 exit audit + later fixes)
+| # | Criterion | Status |
+|---|---|---|
+| 1 | CI green on main incl. Playwright | BLOCKED-ON-OWNER: B-02 (push / GitHub CI never run), D-002 (Playwright). All CI job commands pass locally. |
+| 2 | Playwright e2e locally | BLOCKED-ON-OWNER: D-002. Substitute evidence: manual headless smoke + live API smoke (not equivalent). |
+| 3 | Cross-user suite covers every user-owned resource | MET (`tests/security/test_cross_user_matrix.py`, both RLS modes). |
+| 4 | Security test list | MET locally except the Playwright XSS corpus/a11y (D-002); G5, SEC-DB-15, user_set_status/APR-T-68 cases added. |
+| 5 | Route enumeration | MET (+ golden route-policy table). |
+| 6 | Worker kill/restart, outage stale indicator | MET (stale indicator test added in 7bb34fa). |
+| 7 | Attribution + working canonical link | PARTIAL / BLOCKED-ON-OWNER D-001: attribution and https/host asserted; fixture URLs are synthetic jobicy.com paths, live access gated. |
+| 8 | Reproducible scores, eligibility property | MET (sponsorship rule pending D-016). |
+| 9 | EXPLAIN + local load | PARTIAL: EXPLAIN tests pass (1 strict xfail: unfiltered count); sequential p95 within target; 10-client single-process p95 526 ms; locust/Lighthouse BLOCKED (D-002/B-10). |
+| 10 | Headers, secret scan, dependency audit | MET locally (2026-10-14); staging part BLOCKED (B-02/B-08). |
+| 11 | Migrations rehearsed, rollback, BACKUP NOTE | MET locally except previous-release upgrade (NOT RUN: no release exists); rollback rehearsed on isolated scratch images; BACKUP NOTE in docs/runbooks/backup-note.md; staging part BLOCKED (B-01/B-02). |
+| 12 | Independent reviews + owner spot-check | Reviews done; owner spot-check and disposition of open items PENDING (owner). |
+| 13 | Traceability + PROGRESS/HANDOFF current | MET (PRD section 12 + 12.1; census test keeps citations real). |
+| 14 | Live ingestion disabled, register shows E-1 | MET (D-001 pending). |
+
+Phase 1 is NOT exited. Remaining local work needing no owner decision: unfiltered-count estimate (strict xfail), multi-worker concurrency measurement, T22 admin HTTP routes are deferred pending owner confirmation. Everything else listed above waits on owner decisions.
+
+## Personal MVP rescope (2026-11-06, owner-approved; ADR 0011 / D-018)
+- Scope is now a personal, local-first assistant; coverage Kenya, East Africa, global remote. Milestones M0-M6 in `docs/ROADMAP.md`; none is started. SaaS items (staging, admin HTTP/TOTP, load tests, Phases 5-7, DPA/SLAs) are DEFERRED, not done; tech briefings are future.
+- Audit facts (read-only, 2026-11-06): HEAD 6209352, 43 commits ahead of origin, nothing pushed. Live dev DB: `sources.jobicy` `enabled=false`, `owner_decision=pending`; 10 synthetic fixture jobs, all hidden (visibility requires an enabled source), so the jobs screen is empty. The fixture `--hold` noted on 2026-10-14 is no longer in effect.
+- M0 (2026-12-21): strict xfail on `test_unfiltered_count_avoids_seq_scan_on_jobs` RESTORED (unfiltered-count Seq Scan remains a known gap, `repo.count_filtered` unchanged). New test `test_jobs_approx_total_uses_the_same_visibility_and_user_filters` added. Targeted run: `pytest tests/integration/perf/test_query_plans.py tests/integration/jobs/test_jobs_filters_visibility.py` -> 15 passed, 1 xfailed (strict). Full suite NOT RUN this session.
+- No code: resume/CV, application tracker, drafting/AI, approval gate implementation.

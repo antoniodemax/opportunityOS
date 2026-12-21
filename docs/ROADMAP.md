@@ -1,6 +1,27 @@
 # Roadmap: Opportunity OS
 
-Status: draft v0.4 (2026-10-11, planning-gate remediation D1-D12 applied; second security review: Phase 1 exit 4, Phase 3 exits 3 and 6, Phase 5 exit 11). Requirements and IDs: `docs/PRD.md`. Scope source: `docs/BRIEF.md`.
+Status: draft v0.5 (2026-11-06: personal MVP rescope, ADR 0011 / D-018; v0.4 2026-10-11 planning-gate remediation D1-D12 applied; second security review: Phase 1 exit 4, Phase 3 exits 3 and 6, Phase 5 exit 11). Requirements and IDs: `docs/PRD.md`. Scope source: ADR 0011 (authoritative), then `docs/BRIEF.md`.
+
+## Personal MVP (authoritative, owner-approved 2026-11-06)
+
+This section replaces the phase ordering below for current work. Coverage: Kenya, East Africa, global remote. Each milestone ends with targeted tests run and seen, review of security-relevant code, and a short PROGRESS/HANDOFF update. Nothing here is done yet unless PROGRESS says so with evidence.
+
+**Required for the MVP (in order)**
+| # | Milestone | Done when (verification) | Depends on |
+|---|---|---|---|
+| M0 | Settle the uncommitted T28 work (unfiltered-count test: restore the strict xfail or fix `count_filtered`) and commit | Targeted pytest on `tests/integration/perf/test_query_plans.py` and `tests/integration/jobs/test_jobs_filters_visibility.py` passes; owner approves the commit | none |
+| M1 | First real jobs from Jobicy (global remote) | Owner records D-001; owner enables via the CLI; one live pass stores rows; jobs visible in the UI with attribution and working link | D-001 |
+| M2 | Kenya / East Africa coverage: (a) user-entered jobs (paste a job found elsewhere: title, company, URL, description, location) through the same normalize/match path; (b) research of compliant Kenya/East Africa/remote sources, one source card each in `docs/sources/` | (a) API + UI tests, cross-user test, entered job gets a match explanation; (b) source cards with terms evidence; each source enabled only after an owner decision | M0 |
+| M3 | Application tracker: statuses + history per job, hand-off link, user-confirmed "applied" (no submission) | Backend tests incl. cross-user isolation; UI shows status history | M0 |
+| M4 | Private CV storage (upload, strict type/size validation, per-user, exportable/deletable) and user-confirmed profile facts | Upload security tests (type, size, path, isolation); export/deletion cover it | M3 |
+| M5 | Eligibility and gap explanation for Kenya/East Africa/remote (location restrictions, sponsorship available/unavailable/unknown/unstated with evidence) | Deterministic tests on fixtures; never shows "eligible" on missing data | M4, D-016 |
+| M6 | Truthful tailored drafts (cover letter / CV emphasis) from confirmed facts + job description, unsupported claims flagged; provider abstraction with fake provider in tests | Tests against the fake provider; prompt-injection tests on job text; owner reviews sample drafts; live API only within an owner-set cap | M4, M5, D-003 |
+
+**Approval gate:** no MVP milestone submits or shares anything externally. If any later feature does, ADR 0006 / SECURITY section 13 apply in full before it ships.
+
+**Deferred (SaaS-only, kept for later, see ADR 0011):** Phase 1 [S] items and staging (P1-T29 provisioning), P1-T22 admin HTTP routes/TOTP, multi-worker/locust/Lighthouse, Phases 5-7, DPA/ODPC (D-005), SLAs (U-7), D-013.
+**Future:** Phase 4 technology intelligence; provider submission integrations.
+**Phase 1 status:** still NOT exited; its remaining local items are carried into M0/M1. Phase sections below are kept as historical design and requirement reference; their "public SaaS" goals are superseded by ADR 0011.
 
 ## Rules for all phases
 

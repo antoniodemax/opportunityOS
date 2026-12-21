@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.integration.identity.conftest import IdentityEnv, login, register_and_verify
+from tests.integration.identity.conftest import IdentityEnv, headers, login, register_and_verify
 from tests.integration.ingest.helpers import TWO_PAGES, FakeClock, Scripted, enable_jobicy, ingestor
 
 API = "/api/v1/jobs"
@@ -59,6 +59,16 @@ def _ids(ienv: IdentityEnv, client: TestClient, query: str = "") -> set[str]:
     assert len(found) == len(set(found))
     by_id = dict(ienv.db.run("postgres", "SELECT id::text, source_job_id FROM public.jobs"))
     return {str(by_id[i]) for i in found}
+
+
+def _assert_count_matches_listing(
+    ienv: IdentityEnv, client: TestClient, query: str = ""
+) -> set[str]:
+    response = client.get(f"{API}?limit=1{query}")
+    assert response.status_code == 200, response.text
+    listed = _ids(ienv, client, query)
+    assert response.json()["approx_total"] == len(listed)
+    return listed
 
 
 def _signed_in(ienv: IdentityEnv, client: TestClient, email: str) -> None:
@@ -158,3 +168,62 @@ def test_fr_disc_3_2__unseen_for_8_days_is_may_be_closed_not_deleted(ienv: Ident
         assert freshness["110001"] == "may_be_closed"
         assert freshness["110002"] != "may_be_closed"
     assert ienv.db.run("postgres", "SELECT count(*) FROM public.jobs")[0][0] == len(every)
+
+
+def test_jobs_approx_total_uses_the_same_visibility_and_user_filters(
+    ienv: IdentityEnv,
+) -> None:
+    every = _ingest(ienv)
+    assert {"110001", "110002", "110003", "110004", "110005", "110006"} <= every
+    _set(ienv, "expires_at = now() - interval '1 minute'", ("110001",))
+    _set(ienv, "taken_down_at = now()", ("110002",))
+    _set(ienv, "closed_at = now()", ("110004",))
+    _set(ienv, "last_seen_at = now() - interval '8 days 1 hour'", ("110005",))
+    ienv.db.run(
+        "postgres",
+        "INSERT INTO public.job_tombstones (id, source_id, source_job_id, reason) "
+        "SELECT gen_random_uuid(), source_id, source_job_id, 'owner_request' FROM public.jobs "
+        "WHERE source_job_id = '110003'",
+    )
+
+    with ienv.client() as client:
+        register_and_verify(ienv, client, "count-filters@example.test")
+        csrf = login(client, "count-filters@example.test")
+        dismissed = str(
+            ienv.db.run("postgres", "SELECT id FROM public.jobs WHERE source_job_id = '110006'")[0][
+                0
+            ]
+        )
+        response = client.put(
+            f"{API}/{dismissed}/state",
+            json={"saved": False, "dismissed": True},
+            headers=headers(csrf),
+        )
+        assert response.status_code == 204, response.text
+
+        assert _assert_count_matches_listing(ienv, client) == (
+            every - {"110001", "110002", "110003", "110004", "110005", "110006"}
+        )
+        assert _assert_count_matches_listing(ienv, client, "&state=all") == (
+            every - {"110001", "110002", "110003", "110004", "110005"}
+        )
+        assert _assert_count_matches_listing(ienv, client, "&include_closed=true") == (
+            every - {"110001", "110002", "110003", "110006"}
+        )
+        assert _assert_count_matches_listing(ienv, client, "&state=all&include_closed=true") == (
+            every - {"110001", "110002", "110003"}
+        )
+        assert _assert_count_matches_listing(ienv, client, "&state=dismissed") == {"110006"}
+
+    with ienv.client() as another_client:
+        _signed_in(ienv, another_client, "count-other-user@example.test")
+        assert _assert_count_matches_listing(ienv, another_client) == (
+            every - {"110001", "110002", "110003", "110004", "110005"}
+        )
+
+    from tests.integration.ingest.helpers import disable_jobicy
+
+    disable_jobicy(ienv.db)
+    with ienv.client() as client:
+        _signed_in(ienv, client, "count-disabled-source@example.test")
+        assert _assert_count_matches_listing(ienv, client) == set()

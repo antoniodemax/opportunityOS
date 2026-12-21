@@ -1,5 +1,7 @@
 # OPPORTUNITY OS — Product Brief (owner's directive, condensed)
 
+> **Rescoped 2026-11-06 (owner, ADR 0011 / D-018):** the product is now a personal, local-first job discovery and application management assistant covering Kenya, East Africa and global remote jobs. "Multi-user public SaaS", "Technology intelligence", "Public beta" and production/staging operations below are DEFERRED, not deleted. Security requirements below still apply. Where this brief conflicts with ADR 0011, ADR 0011 wins.
+
 AI-powered career and technology intelligence command center; eventually a multi-user public SaaS.
 Core principle: the agent researches, ranks, explains, drafts, tests and organizes; the user retains control over every application submitted in their name. An external application page opening is not proof of submission.
 

@@ -1,6 +1,6 @@
 # OPPORTUNITY OS
 
-AI-powered career and technology intelligence command center (future multi-user public SaaS). Brief: `docs/BRIEF.md`.
+**Scope (authoritative, owner-approved 2026-11-06, ADR 0011 / D-018):** a personal, local-first job discovery and application management assistant; coverage Kenya, East Africa and global remote. Public SaaS, staging and tech-intelligence briefings are deferred; MVP milestones: `docs/ROADMAP.md` "Personal MVP (authoritative)". Original brief (SaaS-era, partly superseded): `docs/BRIEF.md`.
 **Core principle:** the agent researches, ranks, explains, drafts and organizes; the user controls every application submitted in their name. Opening an external application page is not proof of submission.
 
 ## Stack
