@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /*
-  OPPORTUNITY OS design tokens (v3, "Небо" sky palette, owner-chosen 2026-12-21).
-  Palette: #04202E #0A3C55 #0F5E83 #1786B4 #4FB3DA #9BD5EE #E1F2FA. Pale-sky canvas, white
+  OPPORTUNITY OS design tokens (v3.1, "Небо" sky palette, cool-white work area, owner-chosen 2026-12-21).
+  Palette: #04202E #0A3C55 #0F5E83 #1786B4 #4FB3DA #9BD5EE #E1F2FA. Cool-white canvas, white
   panels, deep-sky ink, #0F5E83 for actions; the sidebar carries the dusk-sky gradient
   (.sky scope below). Status colours stay semantic (green/amber/red), tuned to sit with the
   blues. Text pairs target WCAG 2.2 AA on canvas and surface in both schemes.
@@ -11,21 +11,21 @@
 :root {
   color-scheme: light dark;
 
-  --canvas: #eef7fc;
+  --canvas: #f9fbfc;
   --surface: #ffffff;
-  --surface-sunk: #e1f2fa;
+  --surface-sunk: #f2f6f8;
   --ink: #04202e;
-  --ink-muted: #0a3c55;
-  --ink-faint: #0f5e83;
-  --line: #cfe7f3;
-  --line-strong: #1786b4;
+  --ink-muted: #3b5261;
+  --ink-faint: #557080;
+  --line: #e4ebef;
+  --line-strong: #7a94a3;
   --grid: transparent;
 
   --signal: #0f5e83;
   --signal-ink: #ffffff;
-  --signal-wash: rgb(23 134 180 / 0.1);
+  --signal-wash: rgb(15 94 131 / 0.07);
   --sun: #4fb3da;
-  --sun-wash: #e1f2fa;
+  --sun-wash: #eef7fb;
 
   --ok: #13724a;
   --ok-wash: rgb(19 114 74 / 0.09);
@@ -34,10 +34,10 @@
   --danger: #b42318;
   --danger-wash: rgb(180 35 24 / 0.08);
   --info: #0f5e83;
-  --info-wash: rgb(23 134 180 / 0.1);
+  --info-wash: rgb(15 94 131 / 0.06);
 
   --focus: #1786b4;
-  --shadow: 0 1px 2px rgb(4 32 46 / 0.05), 0 4px 12px rgb(15 94 131 / 0.05);
+  --shadow: 0 1px 2px rgb(16 24 32 / 0.04), 0 4px 14px rgb(16 24 32 / 0.04);
 }
 
 @media (prefers-color-scheme: dark) {
