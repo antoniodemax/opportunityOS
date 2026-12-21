@@ -21,7 +21,7 @@
 
 - **Ranks jobs by fit.** Each job gets a 0 to 100 score built from skills, work arrangement and salary. The score shows which skills matched, which are missing, and the exact line in the posting it came from.
 - **Checks eligibility honestly.** "Remote, US only" is marked *Not eligible* for someone in Kenya. When a posting doesn't say where applicants can live, the result is *Unknown*, never a guess.
-- **Keeps you in control.** There is no auto-apply. The app links you to the employer's own page, and opening it never counts as applying. A server-side approval gate for future drafting features is designed ([ADR 0006](docs/decisions/)) but not built yet.
+- **Keeps you in control.** There is no auto-apply. The app links you to the employer's own page, and opening it never counts as applying. A server-side approval gate for future drafting features is designed ([ADR 0006](docs/decisions/0006-approval-ledger-and-audit-chain.md)) but not built yet.
 - **Treats your data as yours.** Accounts are isolated from each other in the database, and you can export or delete everything.
 
 | Job detail: fit and eligibility | Jobs list (dark mode) |
