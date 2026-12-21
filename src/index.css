@@ -1,61 +1,61 @@
 @import "tailwindcss";
 
 /*
-  OPPORTUNITY OS design tokens (v2, 2026-12 portfolio refresh).
-  Direction: a calm personal career dashboard. Cool mist canvas, white panels, deep
-  highland-green ink, one action colour (acacia green) and one highlight (marigold) reserved
-  for the logo and the best match. System sans only (CSP font-src 'self', zero network cost).
-  Text pairs target WCAG 2.2 AA on canvas and surface in both schemes.
+  OPPORTUNITY OS design tokens (v3, "Небо" sky palette, owner-chosen 2026-12-21).
+  Palette: #04202E #0A3C55 #0F5E83 #1786B4 #4FB3DA #9BD5EE #E1F2FA. Pale-sky canvas, white
+  panels, deep-sky ink, #0F5E83 for actions; the sidebar carries the dusk-sky gradient
+  (.sky scope below). Status colours stay semantic (green/amber/red), tuned to sit with the
+  blues. Text pairs target WCAG 2.2 AA on canvas and surface in both schemes.
 */
 
 :root {
   color-scheme: light dark;
 
-  --canvas: #f4f6f8;
+  --canvas: #eef7fc;
   --surface: #ffffff;
-  --surface-sunk: #edf1f4;
-  --ink: #0f2a2c;
-  --ink-muted: #4e6264;
-  --ink-faint: #5d7173;
-  --line: #dde4e7;
-  --line-strong: #94a6a8;
+  --surface-sunk: #e1f2fa;
+  --ink: #04202e;
+  --ink-muted: #0a3c55;
+  --ink-faint: #0f5e83;
+  --line: #cfe7f3;
+  --line-strong: #1786b4;
   --grid: transparent;
 
-  --signal: #0f7a5f;
+  --signal: #0f5e83;
   --signal-ink: #ffffff;
-  --signal-wash: rgb(15 122 95 / 0.08);
-  --sun: #e9a23b;
-  --sun-wash: rgb(233 162 59 / 0.14);
+  --signal-wash: rgb(23 134 180 / 0.1);
+  --sun: #4fb3da;
+  --sun-wash: #e1f2fa;
 
-  --ok: #137a4b;
-  --ok-wash: rgb(19 122 75 / 0.09);
+  --ok: #13724a;
+  --ok-wash: rgb(19 114 74 / 0.09);
   --warn: #8a5a00;
-  --warn-wash: rgb(233 162 59 / 0.16);
+  --warn-wash: rgb(214 152 40 / 0.14);
   --danger: #b42318;
   --danger-wash: rgb(180 35 24 / 0.08);
-  --info: #1d5fa8;
-  --info-wash: rgb(29 95 168 / 0.08);
+  --info: #0f5e83;
+  --info-wash: rgb(23 134 180 / 0.1);
 
-  --focus: #0f7a5f;
-  --shadow: 0 1px 2px rgb(15 42 44 / 0.04), 0 1px 1px rgb(15 42 44 / 0.03);
+  --focus: #1786b4;
+  --shadow: 0 1px 2px rgb(4 32 46 / 0.05), 0 4px 12px rgb(15 94 131 / 0.05);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #0c1819;
-    --surface: #122224;
-    --surface-sunk: #0a1415;
-    --ink: #e6efee;
-    --ink-muted: #a3b5b4;
-    --ink-faint: #8ca09f;
-    --line: #22383a;
-    --line-strong: #46605f;
+    --canvas: #04202e;
+    --surface: #072d40;
+    --surface-sunk: #031923;
+    --ink: #e1f2fa;
+    --ink-muted: #9bd5ee;
+    --ink-faint: #7dbcd8;
+    --line: #0f4766;
+    --line-strong: #4fb3da;
 
-    --signal: #4fd1a5;
-    --signal-ink: #062019;
-    --signal-wash: rgb(79 209 165 / 0.12);
-    --sun: #f4b54a;
-    --sun-wash: rgb(244 181 74 / 0.14);
+    --signal: #4fb3da;
+    --signal-ink: #04202e;
+    --signal-wash: rgb(79 179 218 / 0.14);
+    --sun: #9bd5ee;
+    --sun-wash: rgb(155 213 238 / 0.12);
 
     --ok: #5fd39a;
     --ok-wash: rgb(95 211 154 / 0.12);
@@ -63,10 +63,10 @@
     --warn-wash: rgb(242 192 99 / 0.12);
     --danger: #ff8a7a;
     --danger-wash: rgb(255 138 122 / 0.12);
-    --info: #7fb6f0;
-    --info-wash: rgb(127 182 240 / 0.12);
+    --info: #9bd5ee;
+    --info-wash: rgb(155 213 238 / 0.12);
 
-    --focus: #4fd1a5;
+    --focus: #9bd5ee;
     --shadow: none;
   }
 }
@@ -165,6 +165,23 @@
     line-height: var(--text-label--line-height);
     font-weight: 500;
     color: var(--ink-muted);
+  }
+
+  /* Dusk-sky scope for the sidebar: re-points the colour tokens so every utility inside
+     (text-ink, bg-signal-wash, ...) reads light-on-deep-blue in both schemes. */
+  .sky {
+    --ink: #e1f2fa;
+    --ink-muted: #9bd5ee;
+    --ink-faint: #9bd5ee;
+    --line: rgb(155 213 238 / 0.18);
+    --surface-sunk: rgb(225 242 250 / 0.08);
+    --signal: #e1f2fa;
+    --signal-wash: rgb(79 179 218 / 0.22);
+    --sun-wash: rgb(155 213 238 / 0.2);
+    --focus: #9bd5ee;
+    --ok: #5fd39a;
+    background-image: linear-gradient(180deg, #04202e 0%, #0a3c55 100%);
+    color: var(--ink);
   }
 
   /* Panels: a soft lift instead of corner ticks. */

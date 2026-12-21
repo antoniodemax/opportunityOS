@@ -142,7 +142,7 @@ export function AppShell({ route, children }: AppShellProps) {
         Skip to main content
       </a>
 
-      <aside className="sticky top-0 z-20 border-b border-line bg-surface lg:flex lg:h-svh lg:flex-col lg:border-r lg:border-b-0">
+      <aside className="sky sticky top-0 z-20 lg:flex lg:h-svh lg:flex-col">
         <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-5 lg:pt-6 lg:pb-8">
           <Link to="/" className="rounded-lg" aria-label="Opportunity OS, overview">
             <Logo />
