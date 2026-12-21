@@ -4,6 +4,7 @@ import { useSession } from '../features/auth/sessionContext.ts'
 import { CapabilityBanner } from '../features/system/CapabilityBanner.tsx'
 import { useFeatures } from '../features/system/featuresContext.ts'
 import { LogoMark, Logo } from '../components/brand/Logo.tsx'
+import { ThemeSwitch } from '../components/ui/ThemeSwitch.tsx'
 import { Link } from './Link.tsx'
 import { ROUTES, type RouteDef } from './routes.ts'
 
@@ -156,6 +157,9 @@ export function AppShell({ route, children }: AppShellProps) {
         </div>
         <div className="hidden space-y-3 border-t border-line px-2 py-4 lg:block">
           <div className="px-3">
+            <ThemeSwitch />
+          </div>
+          <div className="px-3">
             <ServerReadout />
           </div>
           <AccountControl />
@@ -183,6 +187,9 @@ export function AppShell({ route, children }: AppShellProps) {
               <LogoMark className="size-5" />
               Opportunity OS finds, ranks and explains jobs. You decide every application.
             </p>
+            <div className="w-56 lg:hidden">
+              <ThemeSwitch />
+            </div>
             {import.meta.env.DEV && (
               <Link to="/system/states" className="label hover:text-signal">
                 Interface states
