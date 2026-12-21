@@ -39,3 +39,4 @@ htmlcov
 
 # Database dumps (may contain personal data; keep outside the repo, see docs/runbooks/backup-note.md)
 *.dump
+.vercel

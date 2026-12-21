@@ -11,6 +11,8 @@ const apiProxyTarget = process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:8000'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Portfolio demo build (VITE_DEMO_MODE=1): in-browser mock API, see src/demo/demoFetch.ts.
+  define: { __DEMO__: JSON.stringify(process.env.VITE_DEMO_MODE === '1') },
   build: {
     // Inline assets would become data: URLs; keep everything as same-origin files so the
     // strict CSP (img-src/font-src 'self') is the only policy that matters.

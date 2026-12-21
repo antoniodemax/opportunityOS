@@ -1,0 +1,13 @@
+# Upload only what the frontend demo build needs (allowlist).
+/*
+!/src
+!/public
+!/index.html
+!/package.json
+!/package-lock.json
+!/vite.config.ts
+!/tsconfig*.json
+!/vercel.json
+!/scripts
+/scripts/*
+!/scripts/check-bundle-size.mjs

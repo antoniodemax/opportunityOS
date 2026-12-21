@@ -15,6 +15,7 @@ import {
   parseErrorEnvelope,
   SESSION_LOST_CODES,
 } from './errors.ts'
+import { demoFetch } from '../demo/demoFetch.ts'
 
 export type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export type Decoder<T> = (value: unknown) => T
@@ -220,4 +221,8 @@ async function readJson(response: Response): Promise<JsonResult> {
 }
 
 // One shared instance for the app. Tests create their own with a stub fetch.
-export const apiClient: ApiClient = createApiClient()
+// __DEMO__ is a build-time constant (vite.config.ts): true only for the public portfolio
+// build, where an in-browser mock replaces the backend. In normal builds it folds to false
+// and the demo module is tree-shaken out.
+const DEMO = typeof __DEMO__ !== 'undefined' && __DEMO__
+export const apiClient: ApiClient = createApiClient(DEMO ? { fetch: demoFetch } : {})

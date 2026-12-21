@@ -136,6 +136,15 @@ export function AppShell({ route, children }: AppShellProps) {
         Skip to main content
       </a>
 
+      {typeof __DEMO__ !== 'undefined' && __DEMO__ && (
+        <p role="note" className="bg-ink px-4 py-2 text-center font-mono text-xs tracking-[0.08em] text-canvas">
+          Portfolio demo: sample data, runs entirely in your browser. Nothing is sent or stored.{' '}
+          <a className="underline underline-offset-2" href="https://github.com/antoniodemax/opportunityOS">
+            Source on GitHub
+          </a>
+        </p>
+      )}
+
       <header className="border-b border-line bg-canvas/85 backdrop-blur-sm">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <Link to="/" className="flex items-center gap-2.5 rounded-[2px]" aria-label="Opportunity OS, briefing">
