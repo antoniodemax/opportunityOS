@@ -17,3 +17,10 @@
 37fe203fb16bec20141b2093b722018e2fbefa84:backend/tests/unit/platform/test_settings.py:generic-api-key:116
 37fe203fb16bec20141b2093b722018e2fbefa84:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:7
 37fe203fb16bec20141b2093b722018e2fbefa84:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:68
+# Same five reviewed false positives after the 2026-12-21 noreply-email rewrite of the
+# unpushed history (the introducing commit is now f5b703cee3c7a34832433177dbc81ca48955a969):
+f5b703cee3c7a34832433177dbc81ca48955a969:backend/tests/unit/platform/test_logging.py:generic-api-key:16
+f5b703cee3c7a34832433177dbc81ca48955a969:backend/tests/unit/platform/test_settings.py:generic-api-key:115
+f5b703cee3c7a34832433177dbc81ca48955a969:backend/tests/unit/platform/test_settings.py:generic-api-key:116
+f5b703cee3c7a34832433177dbc81ca48955a969:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:7
+f5b703cee3c7a34832433177dbc81ca48955a969:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:68
