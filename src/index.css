@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /*
-  OPPORTUNITY OS design tokens (v3.1, "Небо" sky palette, cool-white work area, owner-chosen 2026-12-21).
-  Palette: #04202E #0A3C55 #0F5E83 #1786B4 #4FB3DA #9BD5EE #E1F2FA. Cool-white canvas, white
+  OPPORTUNITY OS design tokens (v3.2, "Небо" sky palette, white body with a sky horizon, owner-chosen 2026-12-21).
+  Palette: #04202E #0A3C55 #0F5E83 #1786B4 #4FB3DA #9BD5EE #E1F2FA. Pure white canvas with a sky horizon (.horizon), white
   panels, deep-sky ink, #0F5E83 for actions; the sidebar carries the dusk-sky gradient
   (.sky scope below). Status colours stay semantic (green/amber/red), tuned to sit with the
   blues. Text pairs target WCAG 2.2 AA on canvas and surface in both schemes.
@@ -11,13 +11,13 @@
 :root {
   color-scheme: light dark;
 
-  --canvas: #f9fbfc;
+  --canvas: #ffffff;
   --surface: #ffffff;
-  --surface-sunk: #f2f6f8;
+  --surface-sunk: #f4f8fa;
   --ink: #04202e;
   --ink-muted: #3b5261;
   --ink-faint: #557080;
-  --line: #e4ebef;
+  --line: #e3eaee;
   --line-strong: #7a94a3;
   --grid: transparent;
 
@@ -37,7 +37,7 @@
   --info-wash: rgb(15 94 131 / 0.06);
 
   --focus: #1786b4;
-  --shadow: 0 1px 2px rgb(16 24 32 / 0.04), 0 4px 14px rgb(16 24 32 / 0.04);
+  --shadow: 0 1px 2px rgb(4 32 46 / 0.04), 0 10px 28px -14px rgb(15 94 131 / 0.18);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -182,6 +182,21 @@
     --ok: #5fd39a;
     background-image: linear-gradient(180deg, #04202e 0%, #0a3c55 100%);
     color: var(--ink);
+  }
+
+  /* Horizon: the work area is pure white; a faint morning-sky glow at the top (from the
+     palette's #E1F2FA and #4FB3DA) fades out within the first few hundred pixels. */
+  .horizon {
+    background-color: var(--canvas);
+    background-image:
+      radial-gradient(640px 280px at 88% -60px, rgb(79 179 218 / 0.16), transparent 70%),
+      linear-gradient(180deg, rgb(225 242 250 / 0.85) 0, rgb(225 242 250 / 0.3) 160px, rgb(255 255 255 / 0) 380px);
+    background-repeat: no-repeat;
+  }
+  @media (prefers-color-scheme: dark) {
+    .horizon {
+      background-image: radial-gradient(640px 280px at 88% -60px, rgb(79 179 218 / 0.12), transparent 70%);
+    }
   }
 
   /* Panels: a soft lift instead of corner ticks. */

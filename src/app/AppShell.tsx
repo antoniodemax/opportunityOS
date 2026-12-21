@@ -162,9 +162,9 @@ export function AppShell({ route, children }: AppShellProps) {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-col">
+      <div className="horizon flex min-w-0 flex-col">
         {typeof __DEMO__ !== 'undefined' && __DEMO__ && (
-          <p role="note" className="border-b border-line bg-sun-wash px-4 py-2 text-center text-sm text-ink">
+          <p role="note" className="border-b border-line/70 px-4 py-2 text-center text-sm text-ink">
             Portfolio demo with sample data. It runs in your browser; nothing is sent or stored.{' '}
             <a className="font-semibold underline underline-offset-2" href="https://github.com/antoniodemax/opportunityOS">
               View the source

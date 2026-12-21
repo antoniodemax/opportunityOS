@@ -4,7 +4,7 @@
   "description": "Your personal job search dashboard for Kenya, East Africa and remote roles.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f9fbfc",
+  "background_color": "#ffffff",
   "theme_color": "#0f5e83",
   "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }
