@@ -10,3 +10,10 @@
 # sha256 digest of public Jobicy terms text (integrity hash of a public document, not a key):
 25ea5fc6d85a7dcbcfdce6c4a3898f323f946afe:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:7
 25ea5fc6d85a7dcbcfdce6c4a3898f323f946afe:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:68
+# Same reviewed false positives (test markers above; sha256 of public Jobicy terms) as they
+# appear in the baseline checkpoint commit 37fe203fb16bec20141b2093b722018e2fbefa84 (2026-12-21 re-review before first push):
+37fe203fb16bec20141b2093b722018e2fbefa84:backend/tests/unit/platform/test_logging.py:generic-api-key:16
+37fe203fb16bec20141b2093b722018e2fbefa84:backend/tests/unit/platform/test_settings.py:generic-api-key:115
+37fe203fb16bec20141b2093b722018e2fbefa84:backend/tests/unit/platform/test_settings.py:generic-api-key:116
+37fe203fb16bec20141b2093b722018e2fbefa84:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:7
+37fe203fb16bec20141b2093b722018e2fbefa84:docs/research/jobicy-terms-snapshot-2026-10-11.md:generic-api-key:68
