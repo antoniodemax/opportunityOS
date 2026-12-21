@@ -17,7 +17,7 @@ const TONES: Record<Tone, string> = {
 
 export function ToneChip({ tone, children }: { readonly tone: Tone; readonly children: ReactNode }) {
   return (
-    <span className={`inline-flex items-center rounded-[3px] border px-2 py-0.5 font-mono text-[0.6875rem] tracking-wide ${TONES[tone]}`}>
+    <span className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-xs font-medium ${TONES[tone]}`}>
       {children}
     </span>
   )

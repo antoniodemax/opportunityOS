@@ -67,7 +67,7 @@ export function DeletionStatusPage() {
               <h2 id="deletion-status-heading" className="mb-4 font-display text-xl font-semibold text-ink">
                 {copy.title}
               </h2>
-              <p className="flex items-center gap-2 font-mono text-xs uppercase tracking-[0.12em] text-ink-muted">
+              <p className="flex items-center gap-2 font-mono text-xs text-ink-muted">
                 <span aria-hidden="true" className={`size-2 rounded-full ${STATUS_TONE[status]}`} />
                 {status}
               </p>

@@ -11,6 +11,8 @@ export function CapabilityBanner() {
   const { state, retry } = useFeatures()
 
   if (state.status === 'loading') return null
+  // The portfolio demo has no server, so server capability notices do not apply.
+  if (typeof __DEMO__ !== 'undefined' && __DEMO__) return null
 
   if (state.status === 'error') {
     return (
@@ -21,7 +23,7 @@ export function CapabilityBanner() {
           <button
             type="button"
             onClick={retry}
-            className="font-mono text-xs uppercase tracking-[0.12em] text-ink underline underline-offset-4 hover:text-signal"
+            className="font-mono text-xs text-ink underline underline-offset-4 hover:text-signal"
           >
             Check again
           </button>

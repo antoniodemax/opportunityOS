@@ -30,7 +30,7 @@ export function AdminPage() {
         >
           {(report) => (
             <div className="max-w-prose space-y-4 text-sm text-ink-muted">
-              <p className="flex items-center gap-2 font-mono text-xs uppercase tracking-[0.12em]">
+              <p className="flex items-center gap-2 font-mono text-xs">
                 <span aria-hidden="true" className={`size-2 rounded-full ${report.adminApi ? 'bg-warn' : 'bg-ink-faint'}`} />
                 Admin HTTP API: {report.adminApi ? 'reported enabled' : 'disabled'}
               </p>

@@ -2,7 +2,7 @@ import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttribu
 import type { ApiError } from '../../api/errors.ts'
 
 const inputClass =
-  'mt-1.5 block w-full min-h-11 rounded-[3px] border bg-surface px-3 py-2 text-[0.9375rem] text-ink placeholder:text-ink-faint focus:border-signal aria-[invalid=true]:border-danger'
+  'mt-1.5 block w-full min-h-11 rounded-lg border bg-surface px-3 py-2 text-[0.9375rem] text-ink placeholder:text-ink-faint focus:border-signal aria-[invalid=true]:border-danger'
 
 interface FieldShellProps {
   readonly id: string

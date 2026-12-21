@@ -133,7 +133,7 @@ export function EligibilityPanel({ eligibility, fitScore, highFitThreshold }: El
         <ToneChip tone={overall.tone}>{overall.label}</ToneChip>
       </p>
       {warning !== null && (
-        <p role="note" className="mt-3 rounded-[3px] border border-warn/50 bg-warn-wash px-3 py-2 text-sm text-ink">
+        <p role="note" className="mt-3 rounded-lg border border-warn/50 bg-warn-wash px-3 py-2 text-sm text-ink">
           <span className="label mr-2 text-warn">Check</span>
           {warning}
         </p>

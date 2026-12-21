@@ -33,8 +33,8 @@ export interface RouteDef {
 }
 
 export const ROUTES: readonly RouteDef[] = [
-  { id: 'briefing', path: '/', title: 'Briefing', nav: { index: '01', label: 'Briefing' } },
-  { id: 'opportunities', path: '/opportunities', title: 'Opportunities', nav: { index: '02', label: 'Opportunities' } },
+  { id: 'briefing', path: '/', title: 'Overview', nav: { index: '01', label: 'Overview' } },
+  { id: 'opportunities', path: '/opportunities', title: 'Jobs', nav: { index: '02', label: 'Jobs' } },
   { id: 'profile', path: '/profile', title: 'Profile', nav: { index: '03', label: 'Profile' } },
   { id: 'privacy', path: '/privacy', title: 'Privacy and data', nav: { index: '04', label: 'Privacy' } },
   { id: 'admin', path: '/admin', title: 'Administration', nav: { index: '05', label: 'Admin' } },

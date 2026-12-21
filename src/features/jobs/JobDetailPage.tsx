@@ -30,7 +30,7 @@ export function JobDetailPage() {
       <PageHeader index="02" kicker="Discovery / Job" title="Job details" />
       <p className="-mt-4 mb-6 text-sm">
         <Link to="/opportunities" className="text-signal underline underline-offset-2">
-          Back to opportunities
+          Back to jobs
         </Link>
       </p>
       <RequireVerified>

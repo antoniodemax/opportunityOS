@@ -95,9 +95,15 @@ const facts: Record<string, Array<Record<string, unknown>>> = {
     { id: 'f-3', name: 'Python', level: 'working knowledge', years: 3 },
     { id: 'f-4', name: 'PostgreSQL', level: 'working knowledge', years: 3 },
   ],
-  experiences: [],
-  educations: [],
-  projects: [],
+  experiences: [
+    { id: 'f-5', title: 'Frontend Developer', company: 'Duka Digital', start_date: '2022-03-01', end_date: null, description: 'Built the React storefront and checkout used by 40 merchants.' },
+  ],
+  educations: [
+    { id: 'f-6', institution: 'University of Nairobi', credential: 'BSc', field: 'Computer Science', start_date: '2017-09-01', end_date: '2021-07-01' },
+  ],
+  projects: [
+    { id: 'f-7', name: 'Opportunity OS', description: 'Personal job search dashboard.', url: 'https://github.com/antoniodemax/opportunityOS', skills: ['React', 'FastAPI', 'PostgreSQL'] },
+  ],
   credentials: [],
   links: [],
 }
@@ -195,7 +201,7 @@ const error = (status: number, code: string, message: string) => json(status, { 
 function profile() {
   const counts: Record<string, number> = {}
   for (const [k, v] of Object.entries(facts)) counts[k] = v.length
-  return { preferences, counts, completeness: { missing: [{ field: 'experiences', impact: 'Adding work history improves match explanations.' }] }, profile_revision: 1 }
+  return { preferences, counts, completeness: { missing: [{ field: 'credentials', impact: 'Add certificates to strengthen matches that ask for them.' }, { field: 'links', impact: 'Add a portfolio or GitHub link for recruiters.' }] }, profile_revision: 1 }
 }
 
 function listJobs(params: URLSearchParams) {

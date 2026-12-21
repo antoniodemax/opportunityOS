@@ -60,7 +60,7 @@ export function JobStateActions({ jobId, jobTitle, state, onChange }: JobStateAc
                 type="button"
                 disabled={submit.pending}
                 onClick={() => void apply(undo.previous, null, state)}
-                className="min-h-11 font-mono text-xs uppercase tracking-[0.12em] text-ink underline underline-offset-4 hover:text-signal"
+                className="min-h-11 font-mono text-xs text-ink underline underline-offset-4 hover:text-signal"
               >
                 Undo
               </button>

@@ -54,7 +54,7 @@ export function FilterPanel({ filters, sources }: FilterPanelProps) {
 
   return (
     <form noValidate onSubmit={onSubmit} aria-label="Job filters" className="space-y-4 rounded-panel border border-line bg-surface p-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         <TextField label="Keywords" type="search" value={draft.q} onValue={(v) => set('q', v)} maxLength={Q_MAX} />
         <TextField label="Company" value={draft.company} onValue={(v) => set('company', v)} maxLength={COMPANY_MAX} />
         <TextField label="Countries" value={countries} onValue={setCountries} error={countryError} hint="Two-letter codes, e.g. KE, DE" />
@@ -106,7 +106,7 @@ export function FilterPanel({ filters, sources }: FilterPanelProps) {
       </div>
       <fieldset>
         <legend className="text-sm font-semibold text-ink">Work arrangement</legend>
-        <div className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-1">
           {ARRANGEMENTS.map((a) => (
             <label key={a} className="flex min-h-11 items-center gap-3 text-sm text-ink">
               <input

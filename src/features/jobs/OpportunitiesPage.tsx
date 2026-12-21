@@ -17,7 +17,7 @@ import { useJobList, type JobList } from './useJobList.ts'
 export function OpportunitiesPage() {
   return (
     <>
-      <PageHeader index="02" kicker="Discovery" title="Opportunities">
+      <PageHeader index="02" kicker="Discovery" title="Jobs">
         Listings from licensed job sources, each with its source, age, fit and eligibility shown separately.
       </PageHeader>
       <RequireVerified>
@@ -37,7 +37,7 @@ function JobsView() {
   const key = filtersToApiQuery(filters, null)
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+    <div className="grid gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start">
       <aside>
         <FilterPanel key={key} filters={filters} sources={sources} />
       </aside>

@@ -87,7 +87,7 @@ export function JobCard({ job, onStateChange }: JobCardProps) {
       </ul>
       <p className="text-xs text-ink-muted">{fit.detail}</p>
       {warning !== null && (
-        <p className="rounded-[3px] border border-warn/50 bg-warn-wash px-3 py-2 text-sm text-ink">
+        <p className="rounded-lg border border-warn/50 bg-warn-wash px-3 py-2 text-sm text-ink">
           <span className="label mr-2 text-warn">Check</span>
           {warning}
         </p>

@@ -20,7 +20,7 @@ export function Panel({ label, heading, headingLevel = 2, children, id }: PanelP
     >
       {label !== undefined && <p className="label mb-2">{label}</p>}
       {heading !== undefined && (
-        <Heading id={headingId} className="mb-4 font-display text-xl font-semibold text-ink">
+        <Heading id={headingId} className="mb-4 text-base font-semibold text-ink">
           {heading}
         </Heading>
       )}
